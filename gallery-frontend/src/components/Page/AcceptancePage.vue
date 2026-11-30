@@ -127,7 +127,7 @@ async function captureAfter() {
     paused.value = false
     reviewedThisSitting.value = 0
     started.value = Date.now()
-  } catch { error.value = 'Could not freeze the after sample. Review the held-out baseline first and wait for learning to finish.' }
+  } catch { error.value = 'Could not freeze the after sample. Review all baseline photos first and wait for learning to finish.' }
   finally { busy.value = false }
 }
 
@@ -197,11 +197,11 @@ onBeforeUnmount(() => { generation++; controller?.abort() })
             </v-card-subtitle>
             <template v-if="kind === 'garden'">
               <v-alert type="warning" variant="tonal" class="mb-3">
-                First judge baseline suggestions on every held-out photo. Then open only teaching photos in the gallery, use Info → Build concepts → Suggest concepts for this photo, and Confirm correct generic labels. Use Add your own tag → Add tag for the same exact plant name on every teaching photo.
+                First judge and save baseline suggestions on every teaching and held-out photo. Then open only teaching photos in the gallery, use Info → Build concepts → Suggest concepts for this photo, and Confirm correct generic labels. Confirm the same exact plant name on every teaching photo, or use Add your own tag → Add tag if it is not listed.
                 Accepted User tags may be visible on public photos. Return here when learning is up to date. A single example is insufficient for a classifier.
               </v-alert>
               <v-sheet class="d-flex flex-wrap ga-2 mb-3">
-                <v-btn variant="outlined" :disabled="busy || baseline.seen !== held.length || !!round.afterCapturedAt" @click="captureAfter">Freeze after learning</v-btn>
+                <v-btn variant="outlined" :disabled="busy || !round.photos.every(photo => photo.seenBefore) || !!round.afterCapturedAt" @click="captureAfter">Freeze after learning</v-btn>
                 <v-btn v-if="round.afterCapturedAt" variant="text" @click="after = !after; index = round!.photos.findIndex(photo => photo.role === 'heldOut')">{{ after ? 'Show baseline' : 'Review after learning' }}</v-btn>
               </v-sheet>
               <v-card-subtitle class="pa-0 text-wrap mb-3">Held-out baseline: {{ baseline.yes }} correct, {{ baseline.no }} incorrect, {{ baseline.uncertain }} uncertain / {{ baseline.labels }} labels. After: {{ learned.yes }} correct, {{ learned.no }} incorrect, {{ learned.uncertain }} uncertain / {{ learned.labels }} labels. Improvement is not assumed.</v-card-subtitle>

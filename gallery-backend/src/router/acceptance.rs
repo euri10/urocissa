@@ -307,6 +307,10 @@ fn capture_and_save(
         original.id == round_id && original.after_captured_at.is_none(),
         "Round changed"
     );
+    ensure!(
+        original.photos.iter().all(|photo| photo.seen_before),
+        "Review every baseline photo first"
+    );
     // Gallery reads take TREE state locks. Finish them before the main write
     // transaction so concurrent tag edits keep their existing lock order.
     let captured = capture(original)?;
@@ -393,7 +397,6 @@ pub fn capture_after(
         );
         for item in &mut round.photos {
             if item.role == "heldOut" {
-                ensure!(item.seen_before, "Review baseline first");
                 let current = photo(&item.hash, "heldOut")?;
                 ensure!(
                     current.version == item.version && !current.pending,

@@ -45,6 +45,56 @@ fn incomplete_stale_and_after_decisions_are_refused() {
 }
 
 #[test]
+fn garden_after_requires_every_baseline_review() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let store = crate::storage::DataStore::initialize_empty(&root.path().join("db.redb"))?;
+    let mut round = sample();
+    round.kind = "garden".into();
+    round.photos[0].role = "heldOut".into();
+    round.photos[0].seen_before = true;
+    let mut teaching = round.photos[0].clone();
+    teaching.hash = "teaching".into();
+    teaching.role = "teaching".into();
+    teaching.before.clear();
+    teaching.seen_before = false;
+    round.photos.push(teaching);
+    store.update_acceptance("garden", |_| Ok(round))?;
+
+    let mut captured = false;
+    assert!(
+        capture_and_save(&store, "round", |round| {
+            captured = true;
+            Ok(round)
+        })
+        .is_err()
+    );
+    assert!(
+        !captured,
+        "incomplete baseline must not reach after capture"
+    );
+    assert!(
+        store
+            .acceptance_round("garden")?
+            .unwrap()
+            .after_captured_at
+            .is_none()
+    );
+
+    store.update_acceptance("garden", |round| {
+        let mut round = round.unwrap();
+        round.photos[1].seen_before = true;
+        Ok(round)
+    })?;
+    let result = capture_and_save(&store, "round", |mut round| {
+        round.photos[0].after = Some(Vec::new());
+        round.after_captured_at = Some(2);
+        Ok(round)
+    })?;
+    assert_eq!(result.after_captured_at, Some(2));
+    Ok(())
+}
+
+#[test]
 fn snapshot_gathering_allows_other_writers_and_preserves_their_judgments() -> Result<()> {
     let root = tempfile::tempdir()?;
     let store = std::sync::Arc::new(crate::storage::DataStore::initialize_empty(
