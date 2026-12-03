@@ -120,6 +120,8 @@ pub fn generate_thumbnail_for_video_to(
         "-y",
         "-i",
         &abstract_data.imported_path_string(),
+        "-map",
+        "0:V:0",
         "-ss",
         "0",
         "-vframes",

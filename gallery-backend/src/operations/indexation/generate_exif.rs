@@ -103,6 +103,8 @@ pub fn generate_exif_for_video_path(file_path: &Path) -> Result<BTreeMap<String,
     let output = Command::new("ffprobe")
         .arg("-v")
         .arg("error")
+        .arg("-select_streams")
+        .arg("V:0")
         .arg("-show_format")
         .arg("-show_streams")
         .arg(file_path)

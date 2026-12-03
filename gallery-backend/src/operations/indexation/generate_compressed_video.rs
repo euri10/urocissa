@@ -87,7 +87,15 @@ pub fn generate_compressed_video_to(
     };
     // --- REFACTORED: Use the helper for a clean, consistent command ---
     let mut cmd = create_silent_ffmpeg_command();
-    cmd.args(["-y", "-i", &abstract_data.imported_path_string()]);
+    cmd.args([
+        "-y",
+        "-i",
+        &abstract_data.imported_path_string(),
+        "-map",
+        "0:V:0",
+        "-map",
+        "0:a:0?",
+    ]);
     cmd.args(STRIP_SOURCE_METADATA_ARGS);
     cmd.args([
         "-vf",
