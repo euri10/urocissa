@@ -45,6 +45,7 @@ import SettingModal from '@/components/Modal/SettingModal.vue'
 import ReindexModal from '@/components/Modal/Reindex/ReindexModal.vue'
 import { useModalStore } from '@/store/modalStore'
 import { createRootRouteKey } from '@/route/rootRouteKey'
+import { useUploadWakeLock } from '@/script/hook/useUploadWakeLock'
 
 const modalStore = useModalStore('mainId')
 const scrollbarStore = useScrollbarStore('mainId')
@@ -53,6 +54,7 @@ const messageStore = useMessageStore('mainId')
 const constStore = useConstStore('mainId')
 const configStore = useConfigStore('mainId')
 const route = useRoute()
+useUploadWakeLock()
 
 // Collection query changes update in place. Only a different root page or
 // worker topology replaces this route host.
