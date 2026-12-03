@@ -179,6 +179,14 @@ impl AppConfig {
             was_fallback = true;
         }
 
+        // Deployment opt-in: migrate only the old service bootstrap limits.
+        // Keep custom limits and persist before Rocket reads config.json.
+        if std::env::var("UROCISSA_UPGRADE_UPLOAD_LIMITS").as_deref() == Ok("1")
+            && config.upgrade_upload_limits()
+        {
+            Self::save_update(&config).expect("Failed to save upgraded upload limits");
+        }
+
         if was_fallback {
             info!("Overwriting invalid/empty config with defaults");
             if let Err(e) = Self::save_update(&config) {
@@ -200,6 +208,18 @@ impl AppConfig {
         APP_CONFIG
             .set(RwLock::new(config))
             .expect("Config already initialized");
+    }
+
+    fn upgrade_upload_limits(&mut self) -> bool {
+        let limits = &mut self.public.limits;
+        if limits.get("file").map(String::as_str) != Some("512MiB")
+            || limits.get("data-form").map(String::as_str) != Some("1GiB")
+        {
+            return false;
+        }
+        limits.insert("file".into(), "5GiB".into());
+        limits.insert("data-form".into(), "6GiB".into());
+        true
     }
 
     fn load_from_file() -> (AppConfig, bool) {
@@ -369,6 +389,20 @@ mod tests {
     use crate::public::structure::saved_search::{SavedSearch, SavedSearchContext};
 
     use super::{AppConfig, WriteBehindConfig};
+
+    #[test]
+    fn upgrade_upload_limits_preserves_other_settings_and_custom_limits() {
+        let mut config = AppConfig::default();
+        assert!(!config.upgrade_upload_limits());
+        config.public.limits.insert("file".into(), "512MiB".into());
+        config.public.limits.insert("data-form".into(), "1GiB".into());
+        let mut expected = config.clone();
+        expected.public.limits.insert("file".into(), "5GiB".into());
+        expected.public.limits.insert("data-form".into(), "6GiB".into());
+        assert!(config.upgrade_upload_limits());
+        assert_eq!(config, expected);
+        assert!(!config.upgrade_upload_limits());
+    }
 
     #[test]
     fn legacy_config_uses_write_behind_defaults() {

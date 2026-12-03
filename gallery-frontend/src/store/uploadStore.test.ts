@@ -82,6 +82,35 @@ describe('upload queue store', () => {
     vi.restoreAllMocks()
   })
 
+  it('rejects oversized files before sending or retrying and uploads valid files', async () => {
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(response())
+    const config = useConfigStore('mainId')
+    config.config = { isAdmin: true, limits: { file: '512MiB', 'data-form': '1GiB' } } as unknown as AppConfig
+    const store = useUploadStore('mainId')
+    const video = mediaFile('drone.mp4')
+    Object.defineProperty(video, 'size', { value: 1_220_000_000 })
+    store.enqueueFiles([video, mediaFile('small.jpg')])
+    expect(store.items[0]?.errorReason).toBe('File exceeds the upload limit (512MiB)')
+    store.retryItem(store.items[0]?.id ?? '')
+    await vi.waitFor(() => { expect(store.items[0]?.status).toBe('error') })
+    expect(post).toHaveBeenCalledTimes(1)
+    config.config.limits = { file: '5GiB', 'data-form': '6GiB' }
+    store.retryItem(store.items[0]?.id ?? '')
+    await vi.waitFor(() => { expect(store.items[0]?.status).toBe('success') })
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('also checks the request limit, including multipart overhead at the boundary', () => {
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(response())
+    useConfigStore('mainId').config = { isAdmin: true, limits: { file: '2 GB', 'data-form': '1GB' } } as unknown as AppConfig
+    const store = useUploadStore('mainId')
+    const video = mediaFile('drone.mp4')
+    Object.defineProperty(video, 'size', { value: 1_000_000_000 })
+    store.enqueueFiles([video])
+    expect(store.items[0]?.errorReason).toBe('File exceeds the upload limit (1GB)')
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('uploads one file at a time in strict FIFO order', async () => {
     const firstRequest = deferred<AxiosResponse>()
     const post = vi

@@ -121,6 +121,28 @@ export function isSupportedUploadFile(file: Pick<File, 'name'>): boolean {
   return supportedExtensionSet.has(getFileExtension(file.name))
 }
 
+// Match Rocket's byte-unit syntax for the limits advertised by /get/config.
+function limitBytes(value: string): number | undefined {
+  const match = /^(\d+(?:\.\d+)?)\s*([kmgtpe]i?b|b)$/i.exec(value.trim())
+  if (match?.[2] === undefined) return undefined
+  const unit = match[2].toLowerCase()
+  const exponent = unit === 'b' ? 0 : 'kmgtpe'.indexOf(unit.charAt(0)) + 1
+  return Number(match[1]) * (unit.includes('i') ? 1024 : 1000) ** exponent
+}
+
+function uploadValidationError(file: File): string | undefined {
+  if (!isSupportedUploadFile(file)) return 'Unsupported file format'
+  const limits = useConfigStore('mainId').config?.limits
+  for (const key of ['file', 'data-form'] as const) {
+    const configured = limits?.[key]
+    const bytes = configured === undefined ? undefined : limitBytes(configured)
+    // Multipart headers and the timestamp also count toward the request limit.
+    if (bytes !== undefined && (file.size > bytes || (key === 'data-form' && file.size === bytes))) {
+      return `File exceeds the upload limit (${configured})`
+    }
+  }
+}
+
 function cloneTarget(target: UploadTarget = {}): UploadTarget {
   const cloned: UploadTarget = {}
   const config = useConfigStore('mainId')
@@ -352,20 +374,20 @@ export const useUploadStore = (isolationId: IsolationId) =>
         const now = Date.now()
 
         for (const file of files) {
-          const supported = isSupportedUploadFile(file)
+          const errorReason = uploadValidationError(file)
           const item: UploadQueueItem = {
             id: createId('upload-item'),
             runId,
             file: markRaw(file),
             target: cloneTarget(target),
-            status: supported ? 'pending' : 'error',
+            status: errorReason === undefined ? 'pending' : 'error',
             loaded: 0,
             total: file.size,
-            errorReason: supported ? undefined : 'Unsupported file format',
-            endedAt: supported ? undefined : now
+            errorReason,
+            endedAt: errorReason === undefined ? undefined : now
           }
           this.items.push(item)
-          if (supported) this.pendingIds.push(item.id)
+          if (errorReason === undefined) this.pendingIds.push(item.id)
         }
 
         if (shouldShowSummaryPanel(presentation)) {
@@ -414,6 +436,13 @@ export const useUploadStore = (isolationId: IsolationId) =>
       async uploadItem(itemId: string): Promise<void> {
         const item = this.items.find((candidate) => candidate.id === itemId)
         if (item?.status !== 'pending') return
+        const errorReason = uploadValidationError(item.file)
+        if (errorReason !== undefined) {
+          item.status = 'error'
+          item.errorReason = errorReason
+          item.endedAt = Date.now()
+          return
+        }
 
         const abortController = markRaw(new AbortController())
         this.activeItemId = item.id
