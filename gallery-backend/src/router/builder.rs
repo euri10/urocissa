@@ -57,7 +57,7 @@ pub fn load_config() -> AppConfig {
 }
 
 /// Helper to parse limits from config
-fn extract_limit(app_config: &AppConfig, key: &str, default_val: &str) -> ByteUnit {
+pub(super) fn extract_limit(app_config: &AppConfig, key: &str, default_val: &str) -> ByteUnit {
     let raw_val = app_config
         .public
         .limits

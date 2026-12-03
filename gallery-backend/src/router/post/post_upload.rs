@@ -46,7 +46,7 @@ fn parse_presigned_list(raw: Option<String>, field: &str) -> AppResult<Vec<Strin
     )
 }
 
-fn build_presigned_metadata(
+pub(super) fn build_presigned_metadata(
     legacy_album_id: Option<String>,
     album_ids_json: Option<String>,
     tags_json: Option<String>,
@@ -210,7 +210,7 @@ async fn save_file(
 }
 
 #[allow(clippy::cast_possible_wrap)]
-fn set_last_modified_time(path: &Path, last_modified_ms: u64) -> Result<(), AppError> {
+pub(super) fn set_last_modified_time(path: &Path, last_modified_ms: u64) -> Result<(), AppError> {
     let mtime = filetime::FileTime::from_unix_time((last_modified_ms / 1000) as i64, 0);
     filetime::set_file_mtime(path, mtime)
         .or_raise(|| (ErrorKind::IO, "Failed to set file modification time"))?;

@@ -4,6 +4,7 @@ import { markRaw } from 'vue'
 import { errorDisplay } from '@/script/utils/errorDisplay'
 import { useModalStore } from './modalStore'
 import { useConfigStore } from './configStore'
+import { discardResumable, RESUMABLE_THRESHOLD, uploadResumable } from './resumableUpload'
 import type { IsolationId } from '@type/types'
 
 export const IMAGE_EXTENSIONS = [
@@ -201,6 +202,12 @@ function buildUploadUrl(target: UploadTarget): string {
   }
   if (target.autotag !== undefined) query.set('autotag', String(target.autotag))
   return query.size === 0 ? '/upload' : `/upload?${query.toString()}`
+}
+
+function isResumable(item: UploadQueueItem): boolean {
+  return item.file.size > RESUMABLE_THRESHOLD &&
+    item.target.share === undefined &&
+    useConfigStore('mainId').isAdmin
 }
 
 function createId(prefix: string): string {
@@ -454,34 +461,41 @@ export const useUploadStore = (isolationId: IsolationId) =>
         item.startedAt = Date.now()
         item.endedAt = undefined
 
-        const formData = new FormData()
-        formData.append('file', item.file)
-        formData.append('lastModified', String(item.file.lastModified))
-
-        const uploadUrl = buildUploadUrl(item.target)
-
-        const headers: Record<string, string> = { 'Content-Type': 'multipart/form-data' }
-        if (item.target.share !== undefined) {
-          headers['x-album-id'] = item.target.share.albumId
-          headers['x-share-id'] = item.target.share.shareId
-          const password = item.target.share.password
-          if (password !== undefined && password !== null && password !== '') {
-            headers['x-share-password'] = password
-          }
-        }
-
         try {
-          await axios.post(uploadUrl, formData, {
-            headers,
-            signal: abortController.signal,
-            onUploadProgress: (event: AxiosProgressEvent) => {
+          if (isResumable(item)) {
+            await uploadResumable(item.file, item.id, item.target, abortController.signal, (loaded, processing) => {
               if (item.status !== 'uploading' && item.status !== 'processing') return
-              const total = event.total ?? item.file.size
-              item.total = total
-              item.loaded = Math.min(event.loaded, total)
-              if (total > 0 && item.loaded >= total) item.status = 'processing'
+              item.loaded = loaded
+              item.status = processing ? 'processing' : 'uploading'
+            })
+          } else {
+            const formData = new FormData()
+            formData.append('file', item.file)
+            formData.append('lastModified', String(item.file.lastModified))
+
+            const uploadUrl = buildUploadUrl(item.target)
+
+            const headers: Record<string, string> = { 'Content-Type': 'multipart/form-data' }
+            if (item.target.share !== undefined) {
+              headers['x-album-id'] = item.target.share.albumId
+              headers['x-share-id'] = item.target.share.shareId
+              const password = item.target.share.password
+              if (password !== undefined && password !== null && password !== '') {
+                headers['x-share-password'] = password
+              }
             }
-          })
+            await axios.post(uploadUrl, formData, {
+              headers,
+              signal: abortController.signal,
+              onUploadProgress: (event: AxiosProgressEvent) => {
+                if (item.status !== 'uploading' && item.status !== 'processing') return
+                const total = event.total ?? item.file.size
+                item.total = total
+                item.loaded = Math.min(event.loaded, total)
+                if (total > 0 && item.loaded >= total) item.status = 'processing'
+              }
+            })
+          }
 
           if (!abortController.signal.aborted) {
             item.loaded = item.total
@@ -558,6 +572,9 @@ export const useUploadStore = (isolationId: IsolationId) =>
       clearItem(itemId: string): void {
         const item = this.items.find((candidate) => candidate.id === itemId)
         if (item === undefined || !isTerminalStatus(item.status)) return
+        if (ISSUE_STATUSES.has(item.status) && isResumable(item)) {
+          void discardResumable(item.id)
+        }
         this.items = this.items.filter((candidate) => candidate.id !== itemId)
         this.pendingIds = this.pendingIds.filter((pendingId) => pendingId !== itemId)
       },
@@ -567,7 +584,7 @@ export const useUploadStore = (isolationId: IsolationId) =>
       },
 
       clearIssues(): void {
-        this.items = this.items.filter((item) => !ISSUE_STATUSES.has(item.status))
+        for (const item of this.issueItems) this.clearItem(item.id)
       },
 
       // Compatibility alias used by the Litecissa-inspired success tab.

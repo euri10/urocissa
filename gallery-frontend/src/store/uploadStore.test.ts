@@ -1,8 +1,9 @@
-import axios, { type AxiosProgressEvent, type AxiosResponse } from 'axios'
+import axios, { AxiosError, type AxiosProgressEvent, type AxiosResponse } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useModalStore } from './modalStore'
 import { useUploadStore } from './uploadStore'
+import { uploadResumable } from './resumableUpload'
 import { useConfigStore } from './configStore'
 import type { AppConfig } from '@/api/config'
 
@@ -26,6 +27,10 @@ function deferred<T>(): Deferred<T> {
 
 function response(): AxiosResponse {
   return {} as AxiosResponse
+}
+
+function resumableResponse(offset: number, complete: boolean): AxiosResponse {
+  return { ...response(), data: { offset, complete } }
 }
 
 function mediaFile(name: string, size = 8): File {
@@ -95,9 +100,69 @@ describe('upload queue store', () => {
     await vi.waitFor(() => { expect(store.items[0]?.status).toBe('error') })
     expect(post).toHaveBeenCalledTimes(1)
     config.config.limits = { file: '5GiB', 'data-form': '6GiB' }
+    post.mockResolvedValueOnce(resumableResponse(video.size, true))
     store.retryItem(store.items[0]?.id ?? '')
     await vi.waitFor(() => { expect(store.items[0]?.status).toBe('success') })
     expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes a large owner upload from the confirmed server offset after retry', async () => {
+    const part = 8 * 1024 * 1024
+    const size = 4 * part + 1
+    const video = mediaFile('drone.mp4', size)
+    useConfigStore('mainId').config = { isAdmin: true, readOnlyMode: false } as AppConfig
+    const store = useUploadStore('mainId')
+    const post = vi.spyOn(axios, 'post')
+      .mockResolvedValueOnce(resumableResponse(0, false))
+      .mockResolvedValueOnce(resumableResponse(part, false))
+      .mockRejectedValueOnce(new Error('connection lost'))
+      // The second chunk reached disk even though its response never arrived.
+      .mockResolvedValueOnce(resumableResponse(2 * part, false))
+      .mockResolvedValueOnce(resumableResponse(3 * part, false))
+      .mockResolvedValueOnce(resumableResponse(4 * part, false))
+      .mockResolvedValueOnce(resumableResponse(size, false))
+      .mockResolvedValueOnce(resumableResponse(size, true))
+    store.enqueueFiles([video], { albums: [{ id: 'album' }], tags: ['travel'], autotag: false })
+    await vi.waitFor(() => { expect(store.items[0]?.status).toBe('error') })
+    const id = store.items[0]?.id ?? ''
+    expect(post.mock.calls[1]?.[0]).toContain('/chunk?offset=0')
+    expect(post.mock.calls[2]?.[0]).toContain('/chunk?offset=' + String(part))
+    store.retryItem(id)
+    await vi.waitFor(() => { expect(store.items[0]?.status).toBe('success') })
+    expect(post.mock.calls[3]?.[0]).toBe(post.mock.calls[0]?.[0])
+    expect(post.mock.calls[4]?.[0]).toContain('/chunk?offset=' + String(2 * part))
+    expect(post.mock.calls[6]?.[1]).toBeInstanceOf(Blob)
+    expect((post.mock.calls[6]?.[1] as Blob).size).toBe(1)
+    expect(post.mock.calls[7]?.[0]).toContain('/finish')
+    expect(store.items[0]?.loaded).toBe(size)
+  })
+
+  it('automatically rechecks confirmed bytes after a transient network error', async () => {
+    const video = mediaFile('drone.mp4')
+    const post = vi.spyOn(axios, 'post')
+      .mockResolvedValueOnce(resumableResponse(0, false))
+      .mockRejectedValueOnce(new AxiosError('Network Error', 'ERR_NETWORK'))
+      .mockResolvedValueOnce(resumableResponse(video.size, false))
+      .mockResolvedValueOnce(resumableResponse(video.size, true))
+    await uploadResumable(video, 'upload-item-test', {}, new AbortController().signal, vi.fn())
+    expect(post.mock.calls[0]?.[0]).toBe(post.mock.calls[2]?.[0])
+    expect(post.mock.calls[3]?.[0]).toContain('/finish')
+    expect(post.mock.calls.filter((call) => call[0].includes('/chunk'))).toHaveLength(1)
+  })
+
+  it('clearing a failed large upload discards the partial session', async () => {
+    const video = mediaFile('drone.mp4')
+    Object.defineProperty(video, 'size', { value: 40 * 1024 * 1024 })
+    useConfigStore('mainId').config = { isAdmin: true, readOnlyMode: false } as AppConfig
+    const store = useUploadStore('mainId')
+    const post = vi.spyOn(axios, 'post')
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValue(response())
+    store.enqueueFiles([video])
+    await vi.waitFor(() => { expect(store.items[0]?.status).toBe('error') })
+    store.clearIssues()
+    expect(store.items).toHaveLength(0)
+    expect(post.mock.calls[1]?.[0]).toContain('/discard')
   })
 
   it('also checks the request limit, including multipart overhead at the boundary', () => {

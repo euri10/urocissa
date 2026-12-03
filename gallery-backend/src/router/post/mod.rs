@@ -7,6 +7,7 @@ pub mod create_share;
 pub mod import_config;
 pub mod import_folder;
 pub mod post_upload;
+pub mod resumable_upload;
 
 pub fn generate_post_routes() -> Vec<Route> {
     routes![
@@ -16,6 +17,10 @@ pub fn generate_post_routes() -> Vec<Route> {
         create_album::create_non_empty_album,
         create_album::create_empty_album,
         post_upload::upload,
+        resumable_upload::start,
+        resumable_upload::chunk,
+        resumable_upload::finish,
+        resumable_upload::discard,
         create_share::create_share,
         import_config::import_config_handler,
         import_folder::start_folder_import_handler,
