@@ -23,10 +23,11 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-async function render(enabled = true, pending = false): Promise<string> {
+async function render(enabled = true, pending = false, promoted = false): Promise<string> {
   const photo = BackendDataParser.parse({
     type: 'image', id: 'photo', pending: false, width: 10, height: 10, size: 1, ext: 'jpg',
     autoTagsEnabled: enabled, autoTagsPending: pending,
+    ...(promoted ? { autoTagMode: 'suggested', cacheVersion: 7 } : {}),
     autoTags: [
       { concept: 'cat', label: 'cat', confidence: 0.91, displayed: true },
       { concept: 'animal', label: 'animal', confidence: 0.99, displayed: false }
@@ -76,5 +77,12 @@ describe('Auto tag chips', () => {
     expect(control.disabled).toBe(true)
     await control.click({ stopPropagation: vi.fn() })
     expect(decideAutoTag).not.toHaveBeenCalled()
+  })
+  it('labels promoted precision as reviewed history and records feedback against the current suggestion', async () => {
+    const html = await render(true, false, true)
+    expect(html).toContain('91% correct in your reviewed decisions')
+    expect(html).toContain('not photo confidence')
+    await action('Reject cat permanently').click({ stopPropagation: vi.fn() })
+    expect(decideAutoTag).toHaveBeenCalledWith('photo', 'cat', 'reject', 'detailId', { thumbnailVersion: 7 })
   })
 })

@@ -56,7 +56,8 @@ export const autoTagSchema = z.object({
 export const autoTagStatusSchema = z.object({
   autoTags: z.array(autoTagSchema),
   autoTagsEnabled: z.boolean(),
-  autoTagsPending: z.boolean()
+  autoTagsPending: z.boolean(),
+  autoTagMode: z.literal('suggested').optional()
 })
 
 // 1. Image Schema
@@ -64,6 +65,7 @@ const ImageSchemaRaw = BaseObjectRaw.extend({
   autoTags: z.array(autoTagSchema).optional(),
   autoTagsEnabled: z.boolean().optional(),
   autoTagsPending: z.boolean().optional(),
+  autoTagMode: z.literal('suggested').optional(),
   type: z.literal('image'),
   audience: photoAudienceSchema.optional(),
   width: z.number(),
@@ -78,6 +80,7 @@ const ImageSchemaRaw = BaseObjectRaw.extend({
   ...(data.autoTags === undefined ? {} : { autoTags: data.autoTags }),
   ...(data.autoTagsEnabled === undefined ? {} : { autoTagsEnabled: data.autoTagsEnabled }),
   ...(data.autoTagsPending === undefined ? {} : { autoTagsPending: data.autoTagsPending }),
+  ...(data.autoTagMode === undefined ? {} : { autoTagMode: data.autoTagMode }),
   ...(data.audience === undefined ? {} : { audience: data.audience }),
   id: data.id,
   width: data.width,
@@ -192,12 +195,23 @@ export const ResolvedShareSchema = z.object({
   albumTitle: z.string().nullable()
 })
 
+export const suggestionPromotionSchema = z.object({
+  accepted: z.number().int().nonnegative(),
+  rejected: z.number().int().nonnegative(),
+  minimumReviews: z.number().int().positive(),
+  minimumPrecision: z.number().int().min(0).max(100),
+  paused: z.boolean(),
+  regressionHold: z.boolean(),
+  promoted: z.boolean()
+})
+
 export const conceptReviewSchema = z.object({
   concept: z.string(),
   label: z.string(),
   positiveExamples: z.number().int().nonnegative(),
   negativeExamples: z.number().int().nonnegative(),
-  learningMode: z.enum(['pending', 'inactive', 'builtin', 'similarity', 'learned']).optional()
+  learningMode: z.enum(['pending', 'inactive', 'builtin', 'similarity', 'learned', 'suggested']).optional(),
+  promotion: suggestionPromotionSchema.optional()
 })
 
 export const prefetchReturnSchema = z

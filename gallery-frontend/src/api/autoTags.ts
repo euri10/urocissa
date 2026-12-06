@@ -8,12 +8,13 @@ import { tryWithMessageStore } from '@/script/utils/try_catch'
 import { selectedCachedResourceIds, updateCachedResource } from '@/script/utils/routeResourceCache'
 import { normalizeSelection, selectionCount, type SelectionInput } from '@/type/selection'
 import type { IsolationId } from '@/type/types'
-import { autoTagStatusSchema } from '@/type/schemas'
+import { autoTagStatusSchema, suggestionPromotionSchema } from '@/type/schemas'
 import { useSearchFacetStore } from '@/store/searchFacetStore'
 import { z } from 'zod'
 
 export type AutoTagAction = 'confirm' | 'reject'
 export type CandidateAction = AutoTagAction | 'clearRejection'
+interface SuggestedReview { thumbnailVersion?: number }
 
 /** Analyze one selected photo with the configured local worker. */
 export async function requestConceptCandidates(hash: string, isolationId: IsolationId, signal?: AbortSignal): Promise<{ label: string, decision: 'pending' | 'confirmed' | 'rejected' }[]> {
@@ -67,14 +68,16 @@ export async function previewAutoTagSelection(
 }
 
 export async function decideAutoTag(
-  target: string | SelectionInput, concept: string, action: AutoTagAction, isolationId: IsolationId
+  target: string | SelectionInput, concept: string, action: AutoTagAction, isolationId: IsolationId,
+  review?: SuggestedReview
 ): Promise<boolean> {
   const config = useConfigStore('mainId')
   if (!config.isAdmin || !config.canWrite || isolationId === 'shareId') return false
   const payload = decisionTarget(target, isolationId)
   const ids = typeof target === 'string' ? [target]
     : selectedCachedResourceIds(isolationId, normalizeSelection(target))
-  const response = await axios.put('/put/auto_tag_decision', { ...payload, concept, action })
+  const response = await axios.put('/put/auto_tag_decision', { ...payload, concept, action,
+    ...(review ? { suggestionReview: true, ...review } : {}) })
   const result = z.object({ photos: z.number().int().nonnegative(), label: z.string() }).parse(response.data)
   await applyDecision(ids, concept, result.label, action, result.photos)
   return true
@@ -82,14 +85,32 @@ export async function decideAutoTag(
 
 /** Record one explicitly reviewed candidate, including a new personal Concept. */
 export async function decideConceptCandidate(
-  hash: string, label: string, action: CandidateAction, isolationId: IsolationId
+  hash: string, label: string, action: CandidateAction, isolationId: IsolationId,
+  review?: SuggestedReview
 ): Promise<boolean> {
   const config = useConfigStore('mainId')
   if (!config.isAdmin || !config.canWrite || isolationId === 'shareId') return false
-  const response = await axios.put('/put/concept_candidate_decision', { hash, label, action })
+  const response = await axios.put('/put/concept_candidate_decision', { hash, label, action,
+    ...(review ? { suggestionReview: true, ...review } : {}) })
   const result = z.object({ photos: z.literal(1), label: z.string(), concept: z.string() }).parse(response.data)
   await applyDecision([hash], result.concept, result.label, action, result.photos)
   return true
+}
+
+export async function setSuggestedPromotion(concept: string, paused: boolean) {
+  const config = useConfigStore('mainId')
+  if (!config.isAdmin || !config.canWrite) throw new Error('Writable owner access is required.')
+  const response = await axios.put('/put/suggested_tag_promotion', { concept, paused })
+  const result = suggestionPromotionSchema.parse(response.data)
+  const reload = useCollectionReloadStore('mainId')
+  reload.requestMainCollectionReload()
+  reload.requestSubCollectionReload()
+  const facets = useSearchFacetStore()
+  facets.fetched = false
+  try { await facets.fetchFacets() } catch {
+    useMessageStore('mainId').error('Promotion preference saved, but tag counts could not refresh.')
+  }
+  return result
 }
 
 async function applyDecision(ids: string[], concept: string, label: string, action: CandidateAction, photos: number): Promise<void> {

@@ -5,7 +5,7 @@ use super::get_prefetch::{
     PrefetchReturn, build_random_snapshot, create_json_response, insert_data_into_tree_snapshot,
 };
 use crate::{
-    operations::{embedding, tag_feedback, visibility::PhotoVisibility},
+    operations::{auto_tags, embedding, suggestions, tag_feedback, visibility::PhotoVisibility},
     public::{
         db::tree::TREE,
         error::{AppError, ErrorKind},
@@ -23,17 +23,20 @@ pub(super) fn execute(
         .into_iter()
         .find(|(concept, _)| concept == requested || concept == &id)
         .ok_or_else(|| AppError::new(ErrorKind::NotFound, "Unknown Concept"))?;
-    let tags = embedding::service()
-        .and_then(|service| service.auto_tags.get())
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorKind::Unavailable,
-                "Auto tags are not ready. Try again later.",
-            )
-        })?;
-    let review = tags
-        .review(concept, label)
-        .map_err(|error| AppError::from_err(ErrorKind::Database, error))?;
+    let review = if suggestions::promotion_enabled() {
+        auto_tags::review::review_suggestions(concept, label)
+    } else {
+        let tags = embedding::service()
+            .and_then(|service| service.auto_tags.get())
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorKind::Unavailable,
+                    "Auto tags are not ready. Try again later.",
+                )
+            })?;
+        tags.review(concept, label)
+    }
+    .map_err(|error| AppError::from_err(ErrorKind::Database, error))?;
     let tree = TREE
         .state
         .read()

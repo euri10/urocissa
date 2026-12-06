@@ -1,0 +1,382 @@
+{
+  "worker": "sha256:aea77d942429b2d16ff70e5f3dd89fdeb644ddcf6565cc9123d185326fb24064",
+  "sourceVersion": "florence-large-ft-04ace749-frozen-v1",
+  "inputManifestSha256": "1e85e225b6cc1ccad9a8f471516540f7423460098642cd2152c41ae88db3a8cd",
+  "outputSha256": "8344d9f3dd41923569fb81dfa8e1f7c93b3eda41cded5cbb565e1ddf7f1b151b",
+  "cases": [
+    {
+      "id": "c586b86047062000",
+      "group": "negative",
+      "labels": [
+        "dog",
+        "grass"
+      ],
+      "absent": [
+        "bird"
+      ]
+    },
+    {
+      "id": "a924b6b406ef589c",
+      "group": "negative",
+      "labels": [
+        "cat"
+      ],
+      "absent": [
+        "bird",
+        "dog"
+      ]
+    },
+    {
+      "id": "c971dc7b579a4c8d",
+      "group": "negative",
+      "labels": [
+        "spider",
+        "rock"
+      ],
+      "absent": [
+        "insect"
+      ]
+    },
+    {
+      "id": "a78853ab893df8ce",
+      "group": "negative",
+      "labels": [
+        "insect",
+        "spider"
+      ],
+      "absent": [
+        "insect"
+      ]
+    },
+    {
+      "id": "a311bdffb7c32780",
+      "group": "negative",
+      "labels": [],
+      "absent": [
+        "insect"
+      ]
+    },
+    {
+      "id": "46a739a7d6d7c7e1",
+      "group": "pair",
+      "labels": [
+        "bird",
+        "dog",
+        "fence"
+      ],
+      "targets": [
+        "bird",
+        "dog"
+      ],
+      "baselineTargets": [
+        "bird",
+        "dog"
+      ]
+    },
+    {
+      "id": "7735919fccc60f53",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "plant",
+        "apple"
+      ],
+      "targets": [
+        "bird",
+        "cat"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "4ccfbdef1a366ab2",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "beach",
+        "water",
+        "mountain"
+      ],
+      "targets": [
+        "bird",
+        "dog"
+      ],
+      "baselineTargets": [
+        "dog"
+      ]
+    },
+    {
+      "id": "b428a881e8d37b58",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "bird"
+      ],
+      "targets": [
+        "bird",
+        "dog"
+      ],
+      "baselineTargets": [
+        "dog"
+      ]
+    },
+    {
+      "id": "3c48e6e7945c1a55",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "person"
+      ],
+      "targets": [
+        "bird",
+        "dog"
+      ],
+      "baselineTargets": [
+        "bird",
+        "dog"
+      ]
+    },
+    {
+      "id": "aedd047db5cd0f28",
+      "group": "pair",
+      "labels": [
+        "horse",
+        "person",
+        "tree",
+        "snow"
+      ],
+      "targets": [
+        "bird",
+        "dog"
+      ],
+      "baselineTargets": []
+    },
+    {
+      "id": "60ddbb1c45154865",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "dog",
+        "deck",
+        "bench",
+        "fence"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat",
+        "dog"
+      ]
+    },
+    {
+      "id": "0ff037d4305d0f10",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "dog",
+        "person",
+        "blanket",
+        "sofa"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "dog"
+      ]
+    },
+    {
+      "id": "a801eed54a988ca1",
+      "group": "pair",
+      "labels": [
+        "cat"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "b45c9b332081cb07",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "pillow"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "dog"
+      ]
+    },
+    {
+      "id": "c940807fb360334f",
+      "group": "pair",
+      "labels": [
+        "bottle",
+        "cat"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "08eef8249bb1c096",
+      "group": "pair",
+      "labels": [
+        "cat"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "84fdcda91343d68d",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "cat",
+        "grass",
+        "tree"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat",
+        "dog"
+      ]
+    },
+    {
+      "id": "ce26d0f13deb5842",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "dog",
+        "blanket",
+        "bed"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat",
+        "dog"
+      ]
+    },
+    {
+      "id": "918563348590a6bf",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "person",
+        "clothing",
+        "wall",
+        "window"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "d5a19e615dc779ef",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "dog",
+        "wall"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "60f4752a2fdb1664",
+      "group": "pair",
+      "labels": [
+        "cat"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "54794c05586a2c14",
+      "group": "pair",
+      "labels": [
+        "cat",
+        "wall"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    },
+    {
+      "id": "c0303c533156ff7c",
+      "group": "pair",
+      "labels": [
+        "dog",
+        "bed",
+        "door",
+        "wall",
+        "blanket"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "dog"
+      ]
+    },
+    {
+      "id": "88f932a032a3a460",
+      "group": "pair",
+      "labels": [
+        "cat"
+      ],
+      "targets": [
+        "cat",
+        "dog"
+      ],
+      "baselineTargets": [
+        "cat"
+      ]
+    }
+  ]
+}

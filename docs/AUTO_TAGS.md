@@ -1,5 +1,104 @@
 # Owner-only Auto tags
 
+## Suggested-derived Auto tags (owner decision 2026-12-06, sjfz.33)
+
+For a gallery using the optional frozen Florence Suggested tier, Auto is now a
+promotion of that tier, not a competing visual classifier. Existing User tags
+remain ordinary authored metadata. An unreviewed Florence label is **Suggested**
+unless its own explicit review history qualifies it; after qualification other
+current occurrences of the same label become **Auto**, not User tags. There is
+no target number of chips. No label starts promoted by virtue of old model scores,
+public annotations, the backfill, or the presence of an unrelated User tag.
+
+From a Suggested or promoted Auto chip, accept or reject the label, or open its
+grid review button to review more occurrences. The Concept review reports the
+number of distinct accepted/rejected photos, the observed reviewed precision,
+and the promotion state and reason. The gate uses at least **10 distinct
+explicitly reviewed photos** (the existing five-plus-five support total, without
+requiring manufactured negatives) and **at least 85% accepted** (the existing
+owner precision floor). Skip, uncertainty, frozen evaluation judgments, generic
+Concept-builder labels, and ordinary User-tag edits are not new Suggested
+decisions. Counts are reviewed-history point estimates, not independent holdout
+precision or a probability for an individual photo. Near-duplicates, selection
+bias and distribution changes can make that estimate optimistic.
+
+Accept writes the User tag as before (potentially visible on published photos)
+and records source-qualified positive evidence. Reject writes an ordinary durable
+per-photo Rejection and records negative evidence. Only a current emitted label
+on a current, enabled photo can start such evidence. Aliases resolve to the same
+Concept, repeated actions count once, and a veto overrides a tag/prediction.
+Removing an accepted User tag records a correction (negative); **Undo rejection**
+clears the veto and its vote, not a positive. To undo an accidental acceptance
+without keeping a negative judgment, remove the tag and then undo the rejection.
+The existing Concept learning path still receives authored tags and Rejections;
+its separate embedding scores do not authorize promotion. Earlier versions did
+not record which feedback actually reviewed a Florence label, so existing tags
+and vetoes are preserved but not retroactively scored as those reviews.
+
+A label falls back to Suggested if its reviewed precision/support drops. In
+Concept review, **Keep this label Suggested** pauses promotion across the library;
+**Allow promotion again** re-evaluates the same gate, without writing or deleting
+User tags, votes or vetoes. Known regressions are non-overridable holds: Insect
+and Bird remain Suggested. They can still be explicitly accepted as User tags.
+The current frozen worker re-emitted Insect on one of the historical spider
+negatives and lost one previously correct Bird on the frozen multi-animal set.
+See the public-regression proof below. No mutually exclusive animal rule is used.
+
+Storage is additive: `suggestion_feedback_v1` records the canonical Concept and
+photo, original allowed label, frozen model/mapping version, thumbnail version
+and explicit verdict in the same immediate transaction as the User tag or
+Rejection. `suggestion_promotion_off_v1` holds explicit owner pauses. The V6
+record schema and existing rejection and opt-out tables are unchanged. The gate
+cross-checks current authored records and canonical vetoes on restart; deleted
+photos, stale thumbnail/model versions, or undone/missing authorship do not supply
+support. Ordinary modern removal/Undo updates the provenance atomically. The
+existing `suggestions.redb` results and queue are untouched. Cached Auto rows
+carry the new source/policy identity; live metadata, search/facets and review
+project directly from current Suggestions and current evidence, so an old cache
+cannot resurrect a demoted or vetoed label. Auto provenance requires the actual
+label, not a mere implied ancestor. User and remaining Suggested search retain
+their hierarchy semantics; matching aliases and opt-outs continue to suppress
+automatic results. A configured/previously initialized Suggested gallery with
+missing results abstains, never falling back to the legacy scorer. Installations
+that have never enabled the optional Suggested worker retain their legacy mode.
+
+Only owner routes expose evidence and promotion state; writable owners can
+change it. No new worker, prompt, mapping, network request, photo transfer or
+embedding generation is needed. Recalculation refreshes the derived projection
+and existing Concept examples from the caches. Existing frozen acceptance rounds
+and judgments are unchanged; an older model/policy garden baseline cannot be
+used for a new-policy after capture. New rounds have the Suggested source and
+promotion policy identities. On image rollback use the retained compatible
+gallery/config and the existing **read-only rollback** guard for feedback; do
+not use an old writer to Undo new decisions. New readers recheck provenance
+against the authored state, and old readers ignore the additive tables. No data
+restoration or volume removal is part of ordinary rollback.
+
+### Frozen public regression replay (local, not owner quality)
+
+The retained networkless/read-only/log-none worker image
+`sha256:aea77d942429b2d16ff70e5f3dd89fdeb644ddcf6565cc9123d185326fb24064`
+processed the same five known negative JPEGs and twenty verified public pairs
+from .32/.34. Original file hashes were verified before inference: manifest
+`1e85e225b6cc1ccad9a8f471516540f7423460098642cd2152c41ae88db3a8cd`,
+mapped output `8344d9f3dd41923569fb81dfa8e1f7c93b3eda41cded5cbb565e1ddf7f1b151b`.
+The old spider error persists in Suggested; the original single dog and cat
+portraits no longer emit wrong Bird/Dog, and both Dog and Bird remain on the
+original pigeon pair. Across the 20 pairs (40 verified targets), the raw source
+finds 26 vs the previous engine's 24, but loses one of the baseline-correct
+Bird detections (Dog 11/19 vs 10/19, Cat 13/15 vs 12/15, Bird 2/6 vs 2/6 with
+one lost). Thus both Insect and Bird remain held, regardless of future counts;
+the old quality defects are not declared fixed. The tracked public replay
+`gallery-backend/tests/fixtures/suggestion-promotion-regressions.json` exercises
+these vetoes through the Rust projection even under simulated perfect feedback.
+These already-observed cases are regression vetoes only, not promotion votes,
+a fresh holdout, or an estimate of the owner's precision. The owner declined a
+new 100-photo manual round; no personal-photo data or judgments were gathered.
+This is local implementation evidence, not a production release or host timing.
+
+The sections below describe the historical standalone Auto scoring behavior
+and its evidence; they are not the promotion authority for a Suggested gallery.
+
 ## Integrated rollout candidate (.13)
 
 The release combines the completed feature chain through Concept review

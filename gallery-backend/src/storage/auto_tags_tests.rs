@@ -71,7 +71,17 @@ fn rejections_and_confirmations_are_atomic_and_previous_v6_reader_ignores_new_ta
 
 /// Run with `UROCISSA_PREVIOUS_BINARY` pointing at a build of `production/reconciled`.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One disposable new-to-retained-to-new rollback fixture"
+)]
 fn previous_binary_serves_confirmed_user_tags_and_preserves_rejections() -> anyhow::Result<()> {
+    use crate::operations::suggestions::{VERSION, promotion::Snapshot};
+    use crate::storage::{
+        acceptance::{Judgment, ReviewPhoto, ReviewRound, Suggestion},
+        suggestion_feedback::SuggestionReview,
+        suggestions::{SuggestedTags, SuggestionStore},
+    };
     let Some(binary) = std::env::var_os("UROCISSA_PREVIOUS_BINARY") else {
         return Ok(());
     };
@@ -87,11 +97,65 @@ fn previous_binary_serves_confirmed_user_tags_and_preserves_rejections() -> anyh
         object: ObjectSchema::new(id, ObjectType::Image),
         metadata: ImageMetadata::new(id, 10, 32, 24, "jpg".into()),
     });
+    photo.set_cache_version(7);
     photo.tag_mut().insert("cat".into());
     store.write(|writer| {
         writer.insert(&photo)?;
-        writer.reject_auto_tag(id.as_str(), "dog")
+        writer.reject_auto_tag(id.as_str(), "dog")?;
+        for (label, accepted) in [("cat", true), ("dog", false)] {
+            writer.set_suggestion_review(
+                id.as_str(),
+                label,
+                Some(&SuggestionReview {
+                    label: label.into(),
+                    version: VERSION.into(),
+                    thumbnail_version: 7,
+                    accepted,
+                }),
+            )?;
+        }
+        Ok::<_, anyhow::Error>(())
     })?;
+    store.set_suggestion_promotion_paused("cat", true)?;
+    let frozen = ReviewRound {
+        id: "frozen-fixture".into(),
+        kind: "random".into(),
+        captured_at: 1,
+        model: "historical-model".into(),
+        vocabulary: "historical-vocabulary".into(),
+        materialized_at: 1,
+        library_revision: 1,
+        population: 1,
+        plant: String::new(),
+        separation_confirmed: false,
+        after_captured_at: None,
+        photos: vec![ReviewPhoto {
+            hash: id.to_string(),
+            version: 7,
+            timestamp: 1,
+            role: "random".into(),
+            enabled: true,
+            pending: false,
+            before: vec![Suggestion {
+                concept: "tree".into(),
+                label: "tree".into(),
+                judgment: Some(Judgment::Yes),
+            }],
+            after: None,
+            seen_before: true,
+            seen_after: false,
+        }],
+        feedback: "frozen".into(),
+        effort_seconds: 1,
+    };
+    store.update_acceptance("random", |_| Ok(frozen.clone()))?;
+    let suggestions_path = backend.join("db/suggestions.redb");
+    let suggestion = SuggestedTags {
+        version: VERSION.into(),
+        thumbnail_version: 7,
+        labels: vec!["cat".into(), "dog".into()],
+    };
+    SuggestionStore::open(&suggestions_path)?.put(id.as_str(), &suggestion)?;
     store.set_photo_audience(
         id.as_str(),
         crate::public::structure::audience::Audience::Public,
@@ -114,6 +178,10 @@ fn previous_binary_serves_confirmed_user_tags_and_preserves_rejections() -> anyh
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("UROCISSA_PUBLIC_GALLERY", "1")
+            .env(
+                "UROCISSA_SUGGESTION_SOCKET",
+                backend.join("unused-fixture.sock"),
+            )
             .stdin(Stdio::null())
             .stdout(Stdio::from(log.try_clone()?))
             .stderr(Stdio::from(log))
@@ -156,5 +224,18 @@ fn previous_binary_serves_confirmed_user_tags_and_preserves_rejections() -> anyh
     drop(child);
     let store = DataStore::open(&path)?;
     assert_eq!(store.auto_tag_rejections_for(id.as_str())?, vec!["dog"]);
+    let evidence = Snapshot::read(&store)?;
+    assert_eq!(evidence.gate("cat").accepted, 1);
+    assert!(evidence.gate("cat").paused);
+    assert_eq!(evidence.gate("dog").rejected, 1);
+    assert_eq!(evidence.gate("tree").accepted, 0);
+    assert_eq!(
+        serde_json::to_value(store.acceptance_round("random")?.unwrap())?,
+        serde_json::to_value(&frozen)?
+    );
+    assert_eq!(
+        SuggestionStore::open(&suggestions_path)?.get(id.as_str())?,
+        Some(suggestion)
+    );
     Ok(())
 }

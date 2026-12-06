@@ -99,6 +99,20 @@ impl AutoTags {
             // Capture BEFORE the snapshot: concurrent edits must leave status pending.
             let revision = self.current_revision();
             let (inputs, counts) = super::gallery_inputs()?;
+            if crate::operations::suggestions::promotion_enabled() {
+                let already_current = {
+                    let status = self.recalculation.lock().unwrap();
+                    status.revision == Some(revision) && status.last_error.is_none()
+                };
+                if !force && already_current {
+                    return Ok((revision, None, inputs.len()));
+                }
+                if force && let Some(prepared) = self.prepared.lock().unwrap().as_mut() {
+                    prepared.learning_dirty = true;
+                }
+                let changes = self.materialize_promotions(&inputs)?;
+                return Ok((revision, Some(changes), inputs.len()));
+            }
             if force {
                 let mut guard = self.prepared.lock().unwrap();
                 let prepared = guard

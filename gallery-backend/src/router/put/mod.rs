@@ -23,6 +23,7 @@ pub fn generate_put_routes() -> Vec<Route> {
         crate::router::acceptance::decide,
         crate::router::acceptance::capture_after,
         auto_tag_decision::decide_candidate,
+        crate::router::suggestions::set_promotion,
         auto_tag_decision::preview,
         edit_album::edit_album,
         edit_album::set_album_cover,

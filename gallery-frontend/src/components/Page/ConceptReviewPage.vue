@@ -9,7 +9,7 @@ import { usePrefetchStore } from '@/store/prefetchStore'
 import { useCollectionStore } from '@/store/collectionStore'
 import { useInitializedStore } from '@/store/initializedStore'
 import { useCollectionReloadStore } from '@/store/collectionReloadStore'
-import { decideAutoTag, previewAutoTagSelection, type AutoTagAction, type AutoTagSelection } from '@/api/autoTags'
+import { decideAutoTag, previewAutoTagSelection, setSuggestedPromotion, type AutoTagAction, type AutoTagSelection } from '@/api/autoTags'
 import type { SelectionDescriptor } from '@/type/selection'
 
 const route = useRoute()
@@ -24,6 +24,8 @@ const ready = computed(() => initialized.initialized && prefetch.conceptReview !
 const opened = shallowRef(false)
 const busy = shallowRef(false)
 const error = shallowRef<string | null>(null)
+const promotionBusy = shallowRef(false)
+const promotionError = shallowRef<string | null>(null)
 const preview = shallowRef<AutoTagSelection | null>(null)
 const pending = shallowRef<{
   action: AutoTagAction
@@ -64,7 +66,9 @@ async function save(): Promise<void> {
   error.value = null
   const current = generation
   try {
-    const saved = await decideAutoTag(decision.selection, decision.concept, decision.action, 'mainId')
+    const saved = prefetch.conceptReview?.promotion
+      ? await decideAutoTag(decision.selection, decision.concept, decision.action, 'mainId', {})
+      : await decideAutoTag(decision.selection, decision.concept, decision.action, 'mainId')
     if (saved && current === generation) opened.value = false
   } catch {
     if (current === generation) error.value = 'Could not save these decisions. Please try again.'
@@ -74,11 +78,30 @@ async function save(): Promise<void> {
 }
 
 function refresh(): void { reload.requestMainCollectionReload() }
+async function pausePromotion(paused: boolean): Promise<void> {
+  const summary = prefetch.conceptReview
+  if (!summary?.promotion || promotionBusy.value || !config.canWrite) return
+  promotionBusy.value = true
+  promotionError.value = null
+  const current = generation
+  try {
+    const promotion = await setSuggestedPromotion(summary.concept, paused)
+    if (current === generation && prefetch.conceptReview?.concept === summary.concept) {
+      prefetch.conceptReview = { ...prefetch.conceptReview, promotion }
+    }
+  } catch {
+    if (current === generation) promotionError.value = 'Could not save promotion preference. Refresh and try again.'
+  } finally {
+    if (current === generation) promotionBusy.value = false
+  }
+}
 watch(concept, () => {
   generation += 1
   opened.value = false
   busy.value = false
   pending.value = null
+  promotionBusy.value = false
+  promotionError.value = null
 })
 onBeforeUnmount(() => { generation += 1 })
 </script>
@@ -91,8 +114,9 @@ onBeforeUnmount(() => { generation += 1 })
           <ReviewToolbar
             :summary="prefetch.conceptReview" :total="prefetch.dataLength"
             :selected="selected" :selecting="collection.editModeOn" :ready="ready" :failed="prefetch.searchError !== null" :can-write="config.canWrite"
+            :promotion-busy="promotionBusy" :promotion-error="promotionError"
             @select="collection.enterEdit()" @all="collection.selectAll()" @cancel="collection.leaveEdit()"
-            @confirm="open('confirm')" @reject="open('reject')" @refresh="refresh"
+            @confirm="open('confirm')" @reject="open('reject')" @refresh="refresh" @pause-promotion="pausePromotion"
           />
         </template>
       </Home>

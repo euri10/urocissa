@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use super::{AutoTags, Result, gallery_inputs};
-use crate::operations::{autotag::check_vector, tag_feedback};
+use crate::operations::{autotag::check_vector, suggestions, tag_feedback};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +14,8 @@ pub struct ReviewSummary {
     pub positive_examples: usize,
     pub negative_examples: usize,
     pub learning_mode: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub promotion: Option<suggestions::promotion::Gate>,
 }
 
 pub struct ConceptReview {
@@ -94,8 +96,62 @@ impl AutoTags {
                 positive_examples,
                 negative_examples,
                 learning_mode,
+                promotion: None,
             },
             photos,
         })
     }
+}
+
+/// Review the source suggestions, including those not yet eligible for Auto.
+/// Author counts here describe feedback, not a fitted classifier or precision.
+pub fn review_suggestions(concept: String, label: String) -> Result<ConceptReview> {
+    let (inputs, _) = gallery_inputs()?;
+    let evidence = suggestions::promotion::snapshot()?;
+    let gate = evidence.gate(&concept);
+    let positive = |input: &super::Input| {
+        input
+            .tags
+            .iter()
+            .any(|tag| tag_feedback::concept_id(tag) == concept)
+    };
+    let negative = |input: &super::Input| input.rejections.contains(&concept);
+    let positive_examples = inputs
+        .values()
+        .filter(|input| positive(input) && !negative(input))
+        .count();
+    let negative_examples = inputs.values().filter(|input| negative(input)).count();
+    let mut photos = Vec::new();
+    if let Some(service) = suggestions::service() {
+        for (id, row) in service.store.all()? {
+            let Some(input) = inputs.get(&id) else {
+                continue;
+            };
+            if input.enabled
+                && input.version == row.thumbnail_version
+                && row.version == suggestions::VERSION
+                && !positive(input)
+                && !negative(input)
+                && row.labels.iter().any(|label| {
+                    suggestions::allowed(label) && tag_feedback::concept_id(label) == concept
+                })
+            {
+                photos.push((id, row.thumbnail_version, gate.precision()));
+            }
+        }
+    }
+    photos.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let eligible_label =
+        suggestions::allowed_labels().any(|label| tag_feedback::concept_id(label) == concept);
+    Ok(ConceptReview {
+        summary: ReviewSummary {
+            concept,
+            label,
+            positive_examples,
+            negative_examples,
+            learning_mode: "suggested".into(),
+            promotion: eligible_label.then_some(gate),
+        },
+        photos,
+    })
 }

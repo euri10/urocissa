@@ -7,7 +7,7 @@ use rocket::serde::json::Json;
 use serde::Deserialize;
 
 use crate::{
-    operations::{auto_tags, autotag::BuiltinCatalog, embedding, tag_feedback},
+    operations::{auto_tags, autotag::BuiltinCatalog, embedding, suggestions, tag_feedback},
     public::{
         db::tree::{TREE, VERSION_COUNT_TIMESTAMP},
         structure::object::ObjectType,
@@ -76,6 +76,31 @@ fn photo(hash: &str, role: &str) -> Result<ReviewPhoto> {
     })
 }
 
+fn review_identity() -> Result<(String, String)> {
+    if suggestions::promotion_enabled() {
+        let status = suggestions::service()
+            .ok_or_else(|| anyhow::anyhow!("Suggestions unavailable"))?
+            .status();
+        ensure!(
+            status.initialized && status.pending_photos == 0,
+            "Wait for Suggested backfill"
+        );
+        Ok((
+            suggestions::VERSION.into(),
+            suggestions::promotion::POLICY.into(),
+        ))
+    } else {
+        let service =
+            embedding::service().ok_or_else(|| anyhow::anyhow!("Indexing unavailable"))?;
+        let status = service.status();
+        ensure!(status.pending_photos == 0, "Wait for backfill");
+        Ok((
+            status.model_id.unwrap_or_default(),
+            BuiltinCatalog::embedded()?.version,
+        ))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Start {
@@ -98,16 +123,13 @@ fn create(request: &Start) -> Result<ReviewRound> {
         "Unknown review kind"
     );
     let service = embedding::service().ok_or_else(|| anyhow::anyhow!("Indexing unavailable"))?;
-    let status = service.status();
     let tags = service
         .auto_tags
         .get()
         .ok_or_else(|| anyhow::anyhow!("Tags unavailable"))?;
     let calculation = tags.recalculation_status();
-    ensure!(
-        status.pending_photos == 0 && calculation.up_to_date,
-        "Wait for backfill and learning"
-    );
+    ensure!(calculation.up_to_date, "Wait for learning");
+    let (model, vocabulary) = review_identity()?;
     let revision = VERSION_COUNT_TIMESTAMP.load(Ordering::Relaxed);
     let mut ids = TREE
         .store
@@ -181,8 +203,8 @@ fn create(request: &Start) -> Result<ReviewRound> {
         id: uuid::Uuid::new_v4().to_string(),
         kind: request.kind.clone(),
         captured_at: chrono::Utc::now().timestamp_millis(),
-        model: status.model_id.unwrap_or_default(),
-        vocabulary: BuiltinCatalog::embedded()?.version,
+        model,
+        vocabulary,
         materialized_at: calculation.last_completed_at.unwrap_or_default(),
         library_revision: revision,
         population,
@@ -360,10 +382,8 @@ pub fn capture_after(
             "After sample already frozen"
         );
         ensure!(
-            BuiltinCatalog::embedded()?.version == round.vocabulary
-                && embedding::service().unwrap().status().model_id.as_deref()
-                    == Some(round.model.as_str()),
-            "Model changed"
+            review_identity()? == (round.model.clone(), round.vocabulary.clone()),
+            "Auto source or policy changed"
         );
         let concept = tag_feedback::concept_id(&round.plant);
         for item in &round.photos {

@@ -11,7 +11,8 @@ vi.mock('@/api/autoTags', () => ({ decideConceptCandidate: vi.fn() }))
 interface State {
   labels: string[]
   available: boolean
-  decide: (label: string, action: 'confirm' | 'reject') => Promise<void>
+  rejected: string[]
+  decide: (label: string, action: 'confirm' | 'reject' | 'clearRejection') => Promise<void>
 }
 const renderer = createRenderer<Record<string, unknown>, Record<string, unknown>>({
   createElement: () => ({}), createText: () => ({}), createComment: () => ({}),
@@ -27,8 +28,8 @@ beforeEach(() => {
 })
 
 it('loads the separate tier and records one-click owner decisions', async () => {
-  const get = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { suggestedTags: ['dog', 'tree'], pending: false, enabled: true } })
-    .mockResolvedValue({ data: { suggestedTags: ['tree'], pending: false, enabled: true } })
+  const get = vi.spyOn(axios, 'get').mockResolvedValueOnce({ data: { suggestedTags: ['dog', 'tree'], pending: false, enabled: true, thumbnailVersion: 7 } })
+    .mockResolvedValue({ data: { suggestedTags: ['tree'], rejectedTags: ['dog'], pending: false, enabled: true, thumbnailVersion: 7 } })
   let state: State | undefined
   const subject: Component = { ...ItemSuggestedTags, render: () => null, created(this: ComponentPublicInstance) {
     state = (this.$ as unknown as { setupState: State }).setupState
@@ -42,10 +43,13 @@ it('loads the separate tier and records one-click owner decisions', async () => 
   expect(state.available).toBe(true)
   expect(state.labels).toEqual(['dog', 'tree'])
   await state.decide('dog', 'reject')
-  expect(decideConceptCandidate).toHaveBeenCalledWith('fixture', 'dog', 'reject', 'detailId')
+  expect(decideConceptCandidate).toHaveBeenCalledWith('fixture', 'dog', 'reject', 'detailId', { thumbnailVersion: 7 })
   expect(state.labels).toEqual(['tree'])
+  expect(state.rejected).toEqual(['dog'])
   await state.decide('tree', 'confirm')
-  expect(decideConceptCandidate).toHaveBeenCalledWith('fixture', 'tree', 'confirm', 'detailId')
-  expect(get).toHaveBeenCalledTimes(3)
+  expect(decideConceptCandidate).toHaveBeenCalledWith('fixture', 'tree', 'confirm', 'detailId', { thumbnailVersion: 7 })
+  await state.decide('dog', 'clearRejection')
+  expect(decideConceptCandidate).toHaveBeenCalledWith('fixture', 'dog', 'clearRejection', 'detailId', { thumbnailVersion: 7 })
+  expect(get).toHaveBeenCalledTimes(4)
   app.unmount()
 })

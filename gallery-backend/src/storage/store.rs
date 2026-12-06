@@ -25,7 +25,7 @@ pub struct DataStore {
 }
 
 pub struct RecordReader {
-    table: ReadOnlyTable<&'static str, RawV6Bytes>,
+    pub(super) table: ReadOnlyTable<&'static str, RawV6Bytes>,
 }
 
 pub struct RecordIter<'a> {
@@ -60,6 +60,7 @@ pub struct RecordWriter<'txn> {
     table: Table<'txn, &'static str, RawV6Bytes>,
     audiences: Table<'txn, &'static str, u8>,
     rejections: Table<'txn, (&'static str, &'static str), u8>,
+    suggestion_reviews: Table<'txn, (&'static str, &'static str), &'static [u8]>,
     codec: Buffer,
     io_timing: RecordIoTiming,
 }
@@ -93,6 +94,7 @@ impl DataStore {
         };
         store.initialize_audience_tables()?;
         store.initialize_auto_tag_settings()?;
+        store.initialize_suggestion_feedback()?;
         Ok(store)
     }
 
@@ -183,6 +185,10 @@ impl DataStore {
                 .open_table(super::auto_tags::REJECTIONS)
                 .map_err(anyhow::Error::from)
                 .map_err(E::from)?,
+            suggestion_reviews: txn
+                .open_table(super::suggestion_feedback::REVIEWS)
+                .map_err(anyhow::Error::from)
+                .map_err(E::from)?,
             audiences: txn
                 .open_table(super::audience::PHOTO_AUDIENCE)
                 .map_err(anyhow::Error::from)
@@ -219,6 +225,10 @@ impl DataStore {
             table,
             rejections: txn
                 .open_table(super::auto_tags::REJECTIONS)
+                .map_err(anyhow::Error::from)
+                .map_err(E::from)?,
+            suggestion_reviews: txn
+                .open_table(super::suggestion_feedback::REVIEWS)
                 .map_err(anyhow::Error::from)
                 .map_err(E::from)?,
             audiences: txn
@@ -367,6 +377,34 @@ impl RecordValuesIter<'_> {
 }
 
 impl RecordWriter<'_> {
+    pub fn suggestion_review(
+        &self,
+        photo: &str,
+        concept: &str,
+    ) -> Result<Option<super::suggestion_feedback::SuggestionReview>> {
+        self.suggestion_reviews
+            .get((photo, concept))?
+            .map(|row| serde_json::from_slice(row.value()))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    pub fn set_suggestion_review(
+        &mut self,
+        photo: &str,
+        concept: &str,
+        review: Option<&super::suggestion_feedback::SuggestionReview>,
+    ) -> Result<()> {
+        if let Some(review) = review {
+            let bytes = serde_json::to_vec(review)?;
+            self.suggestion_reviews
+                .insert((photo, concept), bytes.as_slice())?;
+        } else {
+            self.suggestion_reviews.remove((photo, concept))?;
+        }
+        Ok(())
+    }
+
     /// Check an authored rejection inside the same transaction as a candidate decision.
     pub fn auto_tag_rejected(&self, photo: &str, concept: &str) -> Result<bool> {
         Ok(self.rejections.get((photo, concept))?.is_some())

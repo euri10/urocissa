@@ -35,6 +35,10 @@ pub struct OwnerTagIndex {
 }
 
 impl OwnerTagIndex {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One consistent owner index across authored, legacy and Suggested sources"
+    )]
     pub fn read(state: &TreeState) -> Result<Self> {
         // Hierarchy/name validation is shared with the engine; no model or inference needed.
         let vocabulary = BuiltinCatalog::embedded()?.alias_vocabulary()?;
@@ -97,7 +101,9 @@ impl OwnerTagIndex {
                 );
             }
         }
-        if let Some(tags) = super::embedding::service().and_then(|s| s.auto_tags.get()) {
+        if !super::suggestions::promotion_enabled()
+            && let Some(tags) = super::embedding::service().and_then(|s| s.auto_tags.get())
+        {
             let settings = TREE.store.auto_tag_settings()?;
             for (id, row) in tags.search_rows()? {
                 let Some(slot) = state.find(&id) else {
@@ -153,6 +159,7 @@ impl OwnerTagIndex {
         if let Some(suggestions) = super::suggestions::service() {
             let settings = TREE.store.auto_tag_settings()?;
             let rejected = super::tag_feedback::all_rejections()?;
+            let evidence = super::suggestions::promotion::snapshot()?;
             for (id, row) in suggestions.store.all()? {
                 let Some(slot) = state.find(&id) else {
                     continue;
@@ -166,17 +173,40 @@ impl OwnerTagIndex {
                     continue;
                 }
                 let member = OrdinalSet::from_ordinals([slot.index()], self.universe);
-                for label in row.labels {
-                    let concept_id = super::tag_feedback::concept_id(&label);
-                    if user_aliases
-                        .get(&concept_id)
+                let excluded = |concept_id: &str| {
+                    user_aliases
+                        .get(concept_id)
                         .is_some_and(|members| members.contains(slot.index()))
                         || rejected
                             .get(&id)
-                            .is_some_and(|ids| ids.contains(&concept_id))
-                    {
-                        continue;
-                    }
+                            .is_some_and(|ids| ids.iter().any(|id| id == concept_id))
+                };
+                let projection =
+                    super::suggestions::promotion::project(&row.labels, &evidence, excluded);
+                let promoted = projection
+                    .auto
+                    .iter()
+                    .map(|tag| tag.concept.clone())
+                    .collect::<std::collections::HashSet<_>>();
+                for tag in projection.auto {
+                    let label = self.vocabulary.concept(&tag.concept).map_or_else(
+                        || personal.get(&tag.concept).cloned().unwrap_or(tag.label),
+                        |concept| {
+                            aliases
+                                .alias(&concept.id)
+                                .unwrap_or(&concept.label)
+                                .to_owned()
+                        },
+                    );
+                    self.add(
+                        format!("concept:{}", tag.concept),
+                        label,
+                        &member,
+                        TagSource::Auto,
+                    );
+                }
+                for label in projection.suggested {
+                    let concept_id = super::tag_feedback::concept_id(&label);
                     let ids = if let Some(concept) = self.vocabulary.concept_named(&label) {
                         std::iter::once(concept)
                             .chain(self.vocabulary.ancestors(&concept.id))
@@ -195,6 +225,9 @@ impl OwnerTagIndex {
                         vec![(concept_id, display)]
                     };
                     for (id, label) in ids {
+                        if excluded(&id) || promoted.contains(&id) {
+                            continue;
+                        }
                         self.add(
                             format!("concept:{id}"),
                             label,

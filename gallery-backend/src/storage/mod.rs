@@ -10,6 +10,7 @@ mod english_tags;
 pub mod legacy_v5;
 pub mod migration;
 pub mod store;
+pub mod suggestion_feedback;
 pub mod suggestions;
 pub mod v6;
 

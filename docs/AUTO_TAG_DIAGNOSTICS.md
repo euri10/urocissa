@@ -1,5 +1,14 @@
 # Owner-only Auto tag diagnosis
 
+For a Suggested-enabled gallery, the same endpoint now reports
+`source: "suggested"`, the canonical Concept, `promotion` (accepted/rejected
+counts, required support/precision, pause, regression hold and qualification),
+and the photo's enabled/pending/promoted/suggested/rejected flags. Only current
+allowed Florence labels can qualify; the response never falls back to SigLIP
+scores. The Concept review toolbar exposes the same history and owner pause
+control. See [the promotion policy](AUTO_TAGS.md). The explanation below is the
+historical scorer contract, still used by installations without Suggested.
+
 `GET /get/auto-tags/PHOTO_HASH/explanation?concept=bridge` reads one current
 cached photo embedding and the existing fitted engine. It performs no model
 inference, fitting, recalculation, feedback or database write. It uses the same

@@ -27,8 +27,12 @@ networkless, read-only container with logging disabled and no gallery mount.
 The gallery stores disposable results in `suggestions.redb`, keyed by photo,
 thumbnail version and this frozen model/mapping version. Existing User tags
 and durable Rejections suppress matching suggestions when read or searched.
-Confirm and Reject reuse the ordinary Concept feedback path; neither changes
-the frozen Auto-tag review. Pending work is reconstructed after restart, and
+Explicit Suggested/promoted reviews reuse the ordinary Concept feedback path
+and record their provenance atomically; only sufficiently reviewed reliable
+labels can become Auto. See [the owner promotion policy](../../docs/AUTO_TAGS.md).
+No unreviewed results or frozen evaluation judgments become evidence, and the
+worker mapping, source results and private inference boundary are unchanged.
+Pending work is reconstructed after restart, and
 new uploads take priority over the remaining backfill. The remaining queue
 alternates between the newest favorite and the newest non-favorite, updating
 the order when favorite or date metadata changes. Turning Auto tags off for a

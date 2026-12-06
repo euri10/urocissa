@@ -120,6 +120,6 @@ it.each([true, false])('renders the owner boundary and status text (owner=%s)', 
   if (owner) {
     expect(html).toContain('Auto tags up to date')
     expect(html).toContain('No suggestions changed.')
-    expect(html).toContain('automatically update suggestions')
+    expect(html).toContain('explicit label reviews determine which become Auto tags')
   }
 })

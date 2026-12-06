@@ -16,7 +16,11 @@ async function decide(concept: string, action: AutoTagAction): Promise<void> {
   error.value = null
   stop()
   try {
-    await decideAutoTag(props.photo.id, concept, action, props.isolationId)
+    if (props.photo.autoTagMode === 'suggested') {
+      await decideAutoTag(props.photo.id, concept, action, props.isolationId, { thumbnailVersion: props.photo.cacheVersion })
+    } else {
+      await decideAutoTag(props.photo.id, concept, action, props.isolationId)
+    }
   } catch {
     error.value = 'Could not save this decision. Please try again.'
   } finally {
@@ -68,8 +72,11 @@ onUnmounted(stop)
       <v-tooltip
         v-for="tag in displayed"
         :key="tag.concept"
-        :text="`Confidence: ${confidenceLabel(tag.confidence)}`"
+        :text="photo.autoTagMode === 'suggested'
+          ? `Promoted from Suggested · ${confidenceLabel(tag.confidence)} correct in your reviewed decisions (not photo confidence)`
+          : `Confidence: ${confidenceLabel(tag.confidence)}`"
         location="top"
+        max-width="320"
         open-on-focus
       >
         <template #activator="{ props: tooltip }">

@@ -21,6 +21,8 @@ use crate::{
     storage::suggestions::{FILE_NAME, SuggestedTags, SuggestionStore},
 };
 
+pub mod promotion;
+
 pub const VERSION: &str = "florence-large-ft-04ace749-frozen-v1";
 const MAX_IMAGE: u64 = 8 * 1024 * 1024;
 const MAX_REPLY: usize = 8192;
@@ -36,6 +38,22 @@ static ALLOWED: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     .filter(|label| !["flower", "rose", "sunflower", "ground"].contains(label))
     .collect()
 });
+
+pub fn allowed_labels() -> impl Iterator<Item = &'static str> {
+    ALLOWED.iter().copied()
+}
+
+pub fn allowed(label: &str) -> bool {
+    ALLOWED.contains(label)
+}
+
+/// Once configured, missing/unavailable Suggested data must never revive old Auto guesses.
+/// Installations which have never enabled the optional Suggested worker keep their legacy mode.
+pub fn promotion_enabled() -> bool {
+    service().is_some()
+        || std::env::var_os("UROCISSA_SUGGESTION_SOCKET").is_some()
+        || get_data_path().join("db").join(FILE_NAME).is_file()
+}
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -247,6 +265,8 @@ fn run(socket: &Path, service: &Service) {
                         labels,
                     },
                 )?;
+                super::auto_tags::invalidate();
+                super::embedding::wake();
                 Ok(true)
             })();
             let mut status = service.status.lock().unwrap();

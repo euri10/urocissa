@@ -8,12 +8,12 @@ import { useConfigStore } from '@/store/configStore'
 import { useCollectionStore } from '@/store/collectionStore'
 import { usePrefetchStore } from '@/store/prefetchStore'
 import { useInitializedStore } from '@/store/initializedStore'
-import { decideAutoTag, previewAutoTagSelection } from '@/api/autoTags'
+import { decideAutoTag, previewAutoTagSelection, setSuggestedPromotion } from '@/api/autoTags'
 import type { AppConfig } from '@/api/config'
 
 vi.mock('@/route/routes', () => ({ default: { push: vi.fn() } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { concept: 'cat' } }) }))
-vi.mock('@/api/autoTags', () => ({ decideAutoTag: vi.fn(), previewAutoTagSelection: vi.fn() }))
+vi.mock('@/api/autoTags', () => ({ decideAutoTag: vi.fn(), previewAutoTagSelection: vi.fn(), setSuggestedPromotion: vi.fn() }))
 vi.mock('@/components/Home/Home.vue', () => ({ default: { render: () => h('div', { 'data-gallery': true }) } }))
 vi.mock('./PageLayout/PageTemplate.vue', () => ({ default: (_: unknown, { slots }: { slots: { content: () => unknown } }) => slots.content() }))
 
@@ -28,8 +28,11 @@ interface State {
   opened: boolean
   busy: boolean
   error: string | null
+  pausePromotion: (paused: boolean) => Promise<void>
 }
 const summary = { concept: 'cat', label: 'cat', positiveExamples: 4, negativeExamples: 3, learningMode: 'builtin' as const }
+const promotion = { accepted: 9, rejected: 1, minimumReviews: 10, minimumPrecision: 85,
+  paused: false, regressionHold: false, promoted: true }
 const stub: FunctionalComponent = (_props, { attrs, slots }) => h('div', attrs, [slots.title?.(), slots.subtitle?.(), slots.default?.()])
 
 beforeEach(() => {
@@ -60,6 +63,27 @@ function mount() {
 }
 
 describe('Concept review', () => {
+  it('shows the explicit promotion gate and reverses only the automatic tier', async () => {
+    const promotedSummary = { ...summary, learningMode: 'suggested' as const, promotion }
+    usePrefetchStore('mainId').conceptReview = promotedSummary
+    const app = createSSRApp(ReviewToolbar, { summary: promotedSummary, total: 3, selected: 0, selecting: false, ready: true, failed: false, canWrite: true })
+    for (const name of ['VSheet', 'VCardItem', 'VCardTitle', 'VCardSubtitle', 'VChip', 'VBtn']) app.component(name, stub)
+    const html = await renderToString(app)
+    expect(html).toContain('9 accepted')
+    expect(html).toContain('1 rejected')
+    expect(html).toContain('85% accepted')
+    expect(html).toContain('Keep this label Suggested')
+    expect(html).not.toContain('Using built-in visual detection')
+    const { app: mounted, state } = mount()
+    vi.mocked(setSuggestedPromotion).mockResolvedValue({ ...promotion, paused: true, promoted: false })
+    await state.pausePromotion(true)
+    expect(setSuggestedPromotion).toHaveBeenCalledWith('cat', true)
+    expect(usePrefetchStore('mainId').conceptReview?.promotion?.paused).toBe(true)
+    await state.open('reject')
+    await state.save()
+    expect(decideAutoTag).toHaveBeenCalledWith({ mode: 'explicit', indices: [0, 2] }, 'cat', 'reject', 'mainId', {})
+    mounted.unmount()
+  })
   it.each(['confirm', 'reject'] as const)('previews then bulk-%s the exact selected snapshot', async (action) => {
     const { app, state } = mount()
     await state.open(action)

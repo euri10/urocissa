@@ -45,7 +45,7 @@ pub fn concept_id(tag: &str) -> String {
         .map_or_else(|| personal_id(tag), |c| c.id.clone())
 }
 
-fn canonical_rejections(ids: Vec<String>) -> Vec<String> {
+pub(super) fn canonical_rejections(ids: Vec<String>) -> Vec<String> {
     let mut ids = ids
         .into_iter()
         .map(|id| VOCABULARY.canonical_rejection(&id).to_owned())
@@ -89,11 +89,20 @@ fn write_rejection(
     concept: &str,
     clear: bool,
 ) -> anyhow::Result<()> {
+    let was_rejected = clear && rejected_by(writer, photo, concept)?;
     for key in VOCABULARY.rejection_keys(concept) {
         if clear {
             writer.clear_auto_tag_rejection(photo, &key)?;
         } else {
             writer.reject_auto_tag(photo, &key)?;
+        }
+        if let Some(mut review) = writer.suggestion_review(photo, &key)?
+            && (!clear || was_rejected || !review.accepted)
+        {
+            // Removing an accepted User tag is an explicit correction. Undo
+            // removes this evidence; it does not invent a positive judgment.
+            review.accepted = false;
+            writer.set_suggestion_review(photo, &key, (!clear).then_some(&review))?;
         }
     }
     Ok(())
@@ -161,12 +170,27 @@ pub fn concept_choices() -> AppResult<Vec<(String, String)>> {
                 .then_some(tag.as_str())
         }),
     );
-    Ok(VOCABULARY
+    let mut choices = VOCABULARY
         .concepts()
         .iter()
         .map(|c| (c.id.clone(), c.label.clone()))
         .chain(personal)
-        .collect())
+        .collect::<Vec<_>>();
+    if super::suggestions::promotion_enabled() {
+        let mut known = choices
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<BTreeSet<_>>();
+        let mut labels = super::suggestions::allowed_labels().collect::<Vec<_>>();
+        labels.sort_unstable();
+        for label in labels {
+            let id = concept_id(label);
+            if known.insert(id.clone()) {
+                choices.push((id, label.to_owned()));
+            }
+        }
+    }
+    Ok(choices)
 }
 
 pub fn edit(
@@ -175,7 +199,7 @@ pub fn edit(
     remove: &BTreeSet<String>,
     rejection: Option<&str>,
 ) -> AppResult<usize> {
-    edit_inner(resolved, add, remove, rejection, None)
+    edit_inner(resolved, add, remove, rejection, None, None)
 }
 
 #[derive(Clone, Copy)]
@@ -185,11 +209,25 @@ pub enum CandidateAction {
     ClearRejection,
 }
 
+#[derive(Clone, Copy)]
+pub struct SuggestedReview {
+    pub thumbnail_version: Option<u32>,
+}
+
 /// An explicit reviewed candidate can introduce a personal Concept without having been an Auto tag.
 pub fn edit_candidate(
     resolved: &ResolvedSelection,
     label: &str,
     action: CandidateAction,
+) -> AppResult<usize> {
+    edit_reviewed_candidate(resolved, label, action, None)
+}
+
+pub fn edit_reviewed_candidate(
+    resolved: &ResolvedSelection,
+    label: &str,
+    action: CandidateAction,
+    suggested_review: Option<SuggestedReview>,
 ) -> AppResult<usize> {
     let concept = concept_id(label);
     let add = match action {
@@ -203,6 +241,7 @@ pub fn edit_candidate(
         &BTreeSet::new(),
         rejection,
         Some((&concept, action)),
+        suggested_review,
     )
 }
 
@@ -235,12 +274,62 @@ fn candidate_conflicts(
     })
 }
 
+fn verified_suggestion_review(
+    record: &AbstractData,
+    writer: &crate::storage::store::RecordWriter<'_>,
+    concept: &str,
+    action: CandidateAction,
+    source: SuggestedReview,
+) -> anyhow::Result<crate::storage::suggestion_feedback::SuggestionReview> {
+    use super::suggestions;
+    use crate::storage::suggestion_feedback::SuggestionReview;
+
+    let hash = record.hash();
+    let photo = hash.as_str();
+    let version = record.cache_version();
+    if source
+        .thumbnail_version
+        .is_some_and(|expected| expected != version)
+        || !TREE.store.auto_tag_settings()?.enabled(photo)?
+    {
+        return Err(CandidateConflict.into());
+    }
+    let row = suggestions::service()
+        .ok_or(CandidateConflict)?
+        .current(photo, version)?
+        .ok_or(CandidateConflict)?;
+    let label = row
+        .labels
+        .into_iter()
+        .find(|label| suggestions::allowed(label) && concept_id(label) == concept)
+        .ok_or(CandidateConflict)?;
+    let review = SuggestionReview {
+        label,
+        version: suggestions::VERSION.to_owned(),
+        thumbnail_version: version,
+        accepted: matches!(action, CandidateAction::Confirm),
+    };
+    // An old manual tag/veto is not provenance of reviewing Florence. A retry
+    // of the exact same explicit judgment is fine, but cannot grow support.
+    let already_decided = record.tag().iter().any(|tag| concept_id(tag) == concept)
+        || rejected_by(writer, photo, concept)?;
+    if already_decided && writer.suggestion_review(photo, concept)?.as_ref() != Some(&review) {
+        return Err(CandidateConflict.into());
+    }
+    Ok(review)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep authored User tag, veto and review provenance in one transaction"
+)]
 fn edit_inner(
     resolved: &ResolvedSelection,
     add: &BTreeSet<String>,
     remove: &BTreeSet<String>,
     rejection: Option<&str>,
     candidate: Option<(&str, CandidateAction)>,
+    suggested_review: Option<SuggestedReview>,
 ) -> AppResult<usize> {
     let removals = remove
         .iter()
@@ -286,6 +375,12 @@ fn edit_inner(
                     {
                         return Err(CandidateConflict.into());
                     }
+                    let review = match (candidate, suggested_review) {
+                        (Some((concept, action @ (CandidateAction::Confirm | CandidateAction::Reject))), Some(source)) => {
+                            Some((concept, verified_suggestion_review(&record, writer, concept, action, source)?))
+                        }
+                        _ => None,
+                    };
                     if let Some((concept, CandidateAction::ClearRejection)) = candidate {
                         write_rejection(writer, id.as_str(), concept, true)?;
                     }
@@ -300,6 +395,9 @@ fn edit_inner(
                     }
                     if let Some(concept) = rejection {
                         write_rejection(writer, id.as_str(), concept, false)?;
+                    }
+                    if let Some((concept, review)) = review {
+                        writer.set_suggestion_review(id.as_str(), concept, Some(&review))?;
                     }
                 }
                 record.tag_mut().extend(add.iter().cloned());
@@ -318,7 +416,7 @@ fn edit_inner(
             if error.is::<CandidateConflict>() {
                 AppError::new(
                     ErrorKind::Conflict,
-                    "Decision conflicts with an existing User tag or Rejection",
+                    "Decision conflicts with an existing User tag, Rejection, or current suggestion",
                 )
             } else {
                 AppError::from_err(ErrorKind::Database, error)
@@ -336,6 +434,7 @@ fn edit_inner(
         }
     });
     VERSION_COUNT_TIMESTAMP.fetch_add(1, Ordering::Relaxed);
+    super::suggestions::promotion::invalidate();
     Ok(resolved.len)
 }
 

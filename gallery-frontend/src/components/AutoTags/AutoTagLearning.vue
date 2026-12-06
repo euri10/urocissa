@@ -102,8 +102,8 @@ onBeforeUnmount(() => {
     </v-list-item>
     <v-progress-linear v-if="busy || status?.running" indeterminate color="primary" aria-label="Recalculating Auto tags" class="mb-2" />
     <v-card-subtitle class="pa-0 mb-2 text-wrap">
-      Your tag edits and review choices automatically update suggestions across indexed photos.
-      Recalculate to retry; the same examples may give the same results. Your choices are preserved.
+      When Suggested tags are enabled, explicit label reviews determine which become Auto tags.
+      Recalculate to refresh from existing results; your choices are preserved.
     </v-card-subtitle>
     <v-alert v-if="requestError || fetchError || status?.lastError" type="warning" variant="tonal" density="compact" class="mb-2 text-break">
       {{ requestError || fetchError || status?.lastError }}

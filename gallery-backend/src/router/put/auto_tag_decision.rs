@@ -108,6 +108,9 @@ pub struct Decision {
     target: Target,
     concept: String,
     action: Action,
+    #[serde(default)]
+    suggestion_review: bool,
+    thumbnail_version: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -136,6 +139,9 @@ pub struct CandidateDecision {
     hash: String,
     label: String,
     action: CandidateReviewAction,
+    #[serde(default)]
+    suggestion_review: bool,
+    thumbnail_version: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Clone, Copy)]
@@ -185,7 +191,18 @@ pub async fn decide_candidate(
             CandidateReviewAction::Reject => tag_feedback::CandidateAction::Reject,
             CandidateReviewAction::ClearRejection => tag_feedback::CandidateAction::ClearRejection,
         };
-        let count = tag_feedback::edit_candidate(&resolved, label, action)?;
+        let count = if data.suggestion_review {
+            tag_feedback::edit_reviewed_candidate(
+                &resolved,
+                label,
+                action,
+                Some(tag_feedback::SuggestedReview {
+                    thumbnail_version: data.thumbnail_version,
+                }),
+            )?
+        } else {
+            tag_feedback::edit_candidate(&resolved, label, action)?
+        };
         auto_tags::rematerialize();
         Ok(Json(CandidateDecisionResult {
             photos: count,
@@ -260,7 +277,22 @@ pub async fn decide(
             Action::Reject => BTreeSet::new(),
         };
         let rejection = matches!(data.action, Action::Reject).then_some(concept.as_str());
-        let count = tag_feedback::edit(&resolved, &add, &BTreeSet::new(), rejection)?;
+        let count = if data.suggestion_review {
+            let action = match data.action {
+                Action::Confirm => tag_feedback::CandidateAction::Confirm,
+                Action::Reject => tag_feedback::CandidateAction::Reject,
+            };
+            tag_feedback::edit_reviewed_candidate(
+                &resolved,
+                &label,
+                action,
+                Some(tag_feedback::SuggestedReview {
+                    thumbnail_version: data.thumbnail_version,
+                }),
+            )?
+        } else {
+            tag_feedback::edit(&resolved, &add, &BTreeSet::new(), rejection)?
+        };
         auto_tags::rematerialize();
         Ok(Json(DecisionResult {
             photos: count,

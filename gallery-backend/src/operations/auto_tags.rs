@@ -65,6 +65,8 @@ pub struct AutoTagStatus {
     pub auto_tags: Vec<StoredAutoTag>,
     pub auto_tags_enabled: bool,
     pub auto_tags_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_tag_mode: Option<&'static str>,
 }
 
 impl AutoTags {
@@ -277,6 +279,68 @@ impl AutoTags {
         Ok(worked.then_some(changes))
     }
 
+    /// Keep Concept examples fitted for the existing learning/rollback path,
+    /// but never materialize a parallel zero-shot/learned guess on a gallery
+    /// using Suggested promotion. Owner reads project directly from the same
+    /// source even while this disposable status cache is being refreshed.
+    fn materialize_promotions(&self, inputs: &PhotoInputs) -> Result<recalculation::Changes> {
+        use super::suggestions::{self, promotion};
+        if let Some(prepared) = self.prepared.lock().unwrap().as_mut() {
+            self.refresh_learning(prepared, inputs)?;
+        }
+        let service = suggestions::service().context("Suggested tags unavailable")?;
+        let evidence = promotion::snapshot()?;
+        let suggested = service.store.all()?.into_iter().collect::<HashMap<_, _>>();
+        let previous = self
+            .store
+            .all_auto_tags()?
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        let mut changes = recalculation::Changes {
+            considered_photos: inputs.len(),
+            model: suggestions::VERSION.to_owned(),
+            ..Default::default()
+        };
+        let mut rows = Vec::with_capacity(inputs.len());
+        for (id, input) in inputs {
+            let current = suggested.get(id).filter(|row| {
+                row.version == suggestions::VERSION && row.thumbnail_version == input.version
+            });
+            let tags = if input.enabled {
+                if let Some(row) = current {
+                    let authored = input
+                        .tags
+                        .iter()
+                        .map(|tag| super::tag_feedback::concept_id(tag))
+                        .collect::<std::collections::HashSet<_>>();
+                    promotion::project(&row.labels, &evidence, |concept| {
+                        authored.contains(concept)
+                            || input.rejections.iter().any(|id| id == concept)
+                    })
+                    .auto
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            changes.scored_photos += usize::from(!input.enabled || current.is_some());
+            changes.compare(previous.get(id), &tags);
+            rows.push((
+                id.clone(),
+                MaterializedTags {
+                    enabled: input.enabled,
+                    model_id: suggestions::VERSION.into(),
+                    vocabulary_version: promotion::POLICY.into(),
+                    thumbnail_version: input.version,
+                    tags,
+                },
+            ));
+        }
+        self.store.put_auto_tags(&rows)?;
+        Ok(changes)
+    }
+
     pub fn status(&self, id: &str, version: u32, enabled: bool) -> Result<AutoTagStatus> {
         if !enabled {
             return Ok(AutoTagStatus::default());
@@ -292,6 +356,7 @@ impl AutoTags {
             auto_tags_pending: row.is_none(),
             auto_tags: row.map_or_else(Vec::new, |r| r.tags),
             auto_tags_enabled: true,
+            ..Default::default()
         })
     }
 }
@@ -389,6 +454,25 @@ fn gallery_inputs() -> Result<(PhotoInputs, TagCounts)> {
 
 /// Called only after the response's Owner gate, or behind `GuardAuth`.
 pub fn owner_status(id: &str, version: u32) -> Result<Option<AutoTagStatus>> {
+    if super::suggestions::promotion_enabled() {
+        let enabled = TREE.store.auto_tag_settings()?.enabled(id)?;
+        return Ok(Some(
+            match super::suggestions::promotion::for_photo(id, version) {
+                Ok(photo) => AutoTagStatus {
+                    auto_tags: photo.projection.auto,
+                    auto_tags_enabled: photo.enabled,
+                    auto_tags_pending: photo.pending,
+                    auto_tag_mode: Some("suggested"),
+                },
+                Err(_) => AutoTagStatus {
+                    auto_tags_enabled: enabled,
+                    auto_tags_pending: enabled,
+                    auto_tag_mode: Some("suggested"),
+                    ..Default::default()
+                },
+            },
+        ));
+    }
     let Some(service) = super::embedding::service() else {
         return Ok(None);
     };

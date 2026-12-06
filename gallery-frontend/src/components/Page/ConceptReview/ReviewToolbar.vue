@@ -10,6 +10,8 @@ defineProps<{
   ready: boolean
   failed: boolean
   canWrite: boolean
+  promotionBusy?: boolean
+  promotionError?: string | null
 }>()
 const emit = defineEmits<{
   select: []
@@ -18,6 +20,7 @@ const emit = defineEmits<{
   confirm: []
   reject: []
   refresh: []
+  pausePromotion: [paused: boolean]
 }>()
 </script>
 
@@ -29,11 +32,40 @@ const emit = defineEmits<{
       </template>
       <template #subtitle>
         <v-card-subtitle class="pa-0 text-wrap">
-          {{ total }} Auto-tagged photos across the library, including Trash. Least confident first.
+          {{ total }} {{ summary?.learningMode === 'suggested' ? 'unreviewed Suggested or promoted photos' : 'Auto-tagged photos' }} across the library, including Trash.
+          {{ summary?.learningMode === 'suggested' ? '' : 'Least confident first.' }}
         </v-card-subtitle>
       </template>
     </v-card-item>
-    <v-sheet v-if="summary" color="transparent" class="d-flex flex-wrap ga-2 mb-2" aria-live="polite">
+    <v-sheet v-if="summary?.learningMode === 'suggested'" color="transparent" class="d-flex flex-wrap align-center ga-2 mb-2" aria-live="polite">
+      <template v-if="summary.promotion">
+        <v-chip size="small" variant="outlined" :color="summary.promotion.promoted ? 'success' : undefined">
+          {{ summary.promotion.promoted ? 'Auto · promoted' : 'Suggested only' }}
+        </v-chip>
+        <v-chip size="small" variant="outlined">{{ summary.promotion.accepted }} accepted</v-chip>
+        <v-chip size="small" variant="outlined">{{ summary.promotion.rejected }} rejected</v-chip>
+        <v-card-subtitle class="pa-0 text-wrap w-100">
+          Promotion needs at least {{ summary.promotion.minimumReviews }} distinct reviewed photos and
+          {{ summary.promotion.minimumPrecision }}% accepted. Only explicit reviews of this label count.
+          {{ summary.promotion.accepted + summary.promotion.rejected === 0 ? 'No reviewed decisions yet.'
+            : `Reviewed precision: ${Math.round(100 * summary.promotion.accepted / (summary.promotion.accepted + summary.promotion.rejected))}%. This is not a guarantee on new photos.` }}
+          {{ summary.promotion.regressionHold ? 'Known regression: this label stays Suggested until its quality checks pass.'
+            : summary.promotion.paused ? 'You paused promotion for this label.'
+              : summary.promotion.promoted ? 'Other unreviewed occurrences can appear as Auto tags.'
+                : 'Keep reviewing; this label has not passed the gate.' }}
+        </v-card-subtitle>
+        <v-btn
+          variant="tonal" class="text-none" :loading="promotionBusy" :disabled="!canWrite || promotionBusy || summary.promotion.regressionHold"
+          @click="emit('pausePromotion', !summary.promotion.paused)">
+          {{ summary.promotion.paused ? 'Allow promotion again' : 'Keep this label Suggested' }}
+        </v-btn>
+        <v-card-subtitle class="pa-0 text-wrap w-100">Pausing changes only the automatic tier. Your User tags and photo rejections stay as they are.</v-card-subtitle>
+      </template>
+      <v-card-subtitle v-else class="pa-0 text-wrap w-100">Only labels actually emitted by Suggested can become Auto tags.</v-card-subtitle>
+      <v-card-subtitle class="pa-0 text-wrap w-100">Authored Concept examples: {{ summary.positiveExamples }} positive · {{ summary.negativeExamples }} negative (not necessarily Suggested reviews).</v-card-subtitle>
+      <v-alert v-if="promotionError" type="error" variant="tonal" density="compact" :text="promotionError" />
+    </v-sheet>
+    <v-sheet v-else-if="summary" color="transparent" class="d-flex flex-wrap ga-2 mb-2" aria-live="polite">
       <v-chip size="small" variant="outlined">{{ summary.positiveExamples < 5 ? `${summary.positiveExamples}/5` : summary.positiveExamples }} positive examples</v-chip>
       <v-chip size="small" variant="outlined">{{ summary.negativeExamples < 5 && summary.learningMode !== 'similarity' ? `${summary.negativeExamples}/5` : summary.negativeExamples }} negative examples</v-chip>
       <v-card-subtitle class="pa-0 text-wrap w-100">
