@@ -163,15 +163,15 @@ fn fixture() -> BuiltinCatalog {
         "schema_version":2,"version":"fixture","model_id":"fixture-model",
         "prompt_template":"a photo of {label}","concepts":[
         {"id":"animal","label_en":"animal","parents":[],"threshold":null,"open_images":"Animal"},
-        {"id":"bird","label_en":"bird","parents":["animal"],"threshold":0.8,"open_images":"Bird"},
-        {"id":"stork","label_en":"stork","parents":["bird"],"threshold":null,"open_images":"Stork"}
+        {"id":"dog","label_en":"dog","parents":["animal"],"threshold":0.8,"open_images":"Dog"},
+        {"id":"stork","label_en":"stork","parents":["animal"],"threshold":null,"open_images":"Stork"}
         ]}"#,
     )
     .unwrap()
 }
 
 fn vectors() -> HashMap<String, Vec<f32>> {
-    ["animal", "bird", "stork"]
+    ["animal", "dog", "stork"]
         .into_iter()
         .map(|id| (id.to_owned(), vec![1.0]))
         .collect()
@@ -361,14 +361,14 @@ fn wrong_model_missing_vectors_and_bad_vectors_are_refused() {
             .is_err()
     );
     let mut missing = vectors();
-    missing.remove("bird");
+    missing.remove("dog");
     assert!(
         fixture()
             .into_engine("fixture-model", 1, missing, model)
             .is_err()
     );
     let mut invalid = vectors();
-    invalid.insert("bird".into(), vec![0.0]);
+    invalid.insert("dog".into(), vec![0.0]);
     assert!(
         fixture()
             .into_engine("fixture-model", 1, invalid, model)

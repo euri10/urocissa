@@ -5,7 +5,7 @@ import axios from 'axios'
 import PageTemplate from './PageLayout/PageTemplate.vue'
 import { useConfigStore } from '@/store/configStore'
 import { getThumbnailSrc } from '@/script/utils/thumbnail'
-import { photoIds, summary, type Judgment, type ReviewRound } from './Acceptance/review'
+import { gardenSelection, summary, type Judgment, type ReviewRound } from './Acceptance/review'
 
 const route = useRoute()
 const router = useRouter()
@@ -66,19 +66,54 @@ async function load() {
 }
 
 async function start() {
-  busy.value = true
+  if (busy.value || !config.canWrite) return
   error.value = ''
+  let selection = { teaching: [] as string[], heldOut: [] as string[] }
+  const garden = kind.value === 'garden'
+  if (garden) {
+    const parsed = gardenSelection(teaching.value, heldOut.value, location.origin)
+    if ('error' in parsed) {
+      error.value = parsed.error
+      return
+    }
+    if (!plant.value.trim() || new TextEncoder().encode(plant.value.trim()).length > 100) {
+      error.value = 'Enter a short plant name you can identify yourself.'
+      return
+    }
+    if (!separated.value) {
+      error.value = 'Confirm the teaching and held-out separation first.'
+      return
+    }
+    selection = { teaching: parsed.teaching, heldOut: parsed.heldOut }
+  }
+  busy.value = true
   try {
     const { data } = await axios.post<ReviewRound>('/post/acceptance-review', {
-      kind: kind.value, teaching: photoIds(teaching.value), heldOut: photoIds(heldOut.value),
-      plant: plant.value, separationConfirmed: separated.value
-    }, { timeout: 30000 })
+      kind: kind.value, ...selection, plant: garden ? plant.value.trim() : '',
+      separationConfirmed: garden && separated.value
+    }, {
+      timeout: 30000,
+      // Render safe inline errors here; the global error handler logs Axios
+      // errors including the submitted (private) photo IDs.
+      headers: { 'x-silent-route-resource-error': 'true' }
+    })
     round.value = data
     index.value = Math.max(0, data.photos.findIndex(photo => !photo.seenBefore))
     feedback.value = data.feedback
     started.value = Date.now()
-  } catch {
-    error.value = 'Could not start. Wait for indexing and learning to finish. Garden needs 5–10 distinct teaching photos and 5–10 held-out photos with no previous feedback for the named plant.'
+  } catch (failure) {
+    const response = axios.isAxiosError<{ kind?: string, message?: string } | null | undefined>(failure) ? failure.response : undefined
+    if (response?.status === 503 && response.data?.kind === 'Unavailable' && response.data.message === 'Review inputs are not ready') {
+      error.value = 'Review is not ready. Check indexing and learning (including Suggested tags), then retry when complete.'
+    } else if (garden && response?.status === 409 && response.data?.kind === 'Conflict' && response.data.message === 'Held-out target already taught') {
+      error.value = 'At least one held-out photo already has feedback for the named plant. Choose held-out photos without that feedback.'
+    } else if (axios.isAxiosError(failure) && !response && ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(failure.code ?? '')) {
+      error.value = 'Could not confirm the start because of a connection problem or timeout. Check your connection and use Resume saved review before retrying.'
+    } else {
+      error.value = garden
+        ? 'Could not confirm the garden start. Use Resume saved review first; if no round exists, check that the selected photos are available and held-out photos have no feedback for the named plant.'
+        : 'Could not confirm the start. Use Resume saved review before retrying.'
+    }
   } finally { busy.value = false }
 }
 

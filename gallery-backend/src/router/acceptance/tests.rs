@@ -17,6 +17,18 @@ fn sample() -> ReviewRound {
 }
 
 #[test]
+fn start_failure_only_exposes_explicit_safe_conditions() {
+    let known = start_failure(StartIssue::HeldOutFeedback.into());
+    assert_eq!(known.http_status(), Status::Conflict);
+    assert_eq!(known.message, "Held-out target already taught");
+    assert!(known.source.is_none() && known.context.is_empty());
+    let unknown = start_failure(anyhow::anyhow!("private synthetic photo detail"));
+    assert_eq!(unknown.http_status(), Status::Conflict);
+    assert!(!unknown.message.contains("private synthetic photo detail"));
+    assert!(unknown.source.is_none() && unknown.context.is_empty());
+}
+
+#[test]
 fn incomplete_stale_and_after_decisions_are_refused() {
     let mut round = sample();
     let mut decision = Decision {
@@ -224,4 +236,20 @@ fn guard_child() {
             .status(),
         Status::Unauthorized
     );
+    // Authenticated callers get a safe readiness signal rather than a
+    // misleading generic conflict when indexing is not initialized.
+    let response = client
+        .post("/post/acceptance-review")
+        .header(ContentType::JSON)
+        .cookie(rocket::http::Cookie::new(
+            "jwt",
+            crate::router::claims::Claims::new_admin().encode(),
+        ))
+        .body(r#"{"kind":"random"}"#)
+        .dispatch();
+    assert_eq!(response.status(), Status::ServiceUnavailable);
+    let body: serde_json::Value = response.into_json().unwrap();
+    assert_eq!(body["kind"], "Unavailable");
+    assert_eq!(body["message"], "Review inputs are not ready");
+    assert_eq!(body["context"], serde_json::json!([]));
 }

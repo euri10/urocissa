@@ -95,9 +95,49 @@ fn public_unrelated_photos_do_not_materialize_fence_or_road() -> Result<()> {
 
 #[test]
 fn quarantined_defaults_still_learn_from_owner_feedback() -> Result<()> {
-    for concept in ["snow", "bee", "fish", "insect", "fruit", "bridge"] {
+    for concept in ["snow", "bee", "fish", "insect", "bird", "fruit", "bridge"] {
         check_quarantined_concept_learns_from_owner_feedback(concept)?;
     }
+    Ok(())
+}
+
+#[test]
+fn old_legacy_rows_do_not_revive_held_labels() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = EmbeddingStore::open(&dir.path().join("derived.redb"))?;
+    let tags = AutoTags::new(store.clone())?;
+    let model = ModelInfo {
+        model_id: tags.catalog.model_id.clone(),
+        embedding_dim: 768,
+        device: "CPU".into(),
+        logit_scale: None,
+        logit_bias: None,
+    };
+    store.set_model(&model)?;
+    let old_version = format!(
+        "{}-quarantine-3",
+        tags.catalog.version.rsplit_once("-quarantine-").unwrap().0
+    );
+    store.put_auto_tags(&[(
+        "photo".into(),
+        MaterializedTags {
+            enabled: true,
+            model_id: model.model_id,
+            vocabulary_version: old_version,
+            thumbnail_version: 1,
+            tags: ["bird", "insect"]
+                .into_iter()
+                .map(|label| StoredAutoTag {
+                    concept: label.into(),
+                    label: label.into(),
+                    confidence: 0.9,
+                    displayed: true,
+                })
+                .collect(),
+        },
+    )])?;
+    let status = tags.status("photo", 1, true)?;
+    assert!(status.auto_tags_pending && status.auto_tags.is_empty());
     Ok(())
 }
 
@@ -131,14 +171,14 @@ fn review_reports_the_effective_quarantined_mode() -> Result<()> {
         rejections: &[],
         auto_tags_off: false,
     };
-    for concept in ["bridge", "insect"] {
+    for concept in ["bridge", "insect", "bird"] {
         assert_eq!(
             prepared.engine.explain(&photo, concept)?.unwrap().decision,
             "inactive"
         );
         assert_eq!(prepared.learning_methods[concept], "inactive", "{concept}");
     }
-    for concept in ["animal", "bird", "cat", "dog", "food", "bookcase"] {
+    for concept in ["animal", "cat", "dog", "food", "bookcase"] {
         assert_eq!(prepared.learning_methods[concept], "builtin", "{concept}");
     }
     let inherited = PhotoInput {
@@ -357,6 +397,7 @@ fn materialize_public_precision_sample() -> Result<()> {
     let mut predictions = Vec::new();
     let mut bee_regression_cases = 0;
     let mut bee_regression_failures = 0;
+    let mut held_regression_cases = 0;
     for case in cases {
         let id = case["id"].as_str().unwrap();
         let labels = tags
@@ -372,6 +413,23 @@ fn materialize_public_precision_sample() -> Result<()> {
             bee_regression_cases += 1;
             bee_regression_failures += usize::from(labels.iter().any(|label| label == "bee"));
         }
+        if std::env::var_os("UROCISSA_HELD_LABEL_REGRESSION").is_some() {
+            let held = match id {
+                "c971dc7b579a4c8d" | "a78853ab893df8ce" | "a311bdffb7c32780" => Some("insect"),
+                "c586b86047062000" | "a924b6b406ef589c" => Some("bird"),
+                _ => None,
+            };
+            if let Some(held) = held {
+                held_regression_cases += 1;
+                ensure!(
+                    !labels.iter().any(|label| label == held),
+                    "public negative {id} displayed {held}"
+                );
+                if id == "c586b86047062000" {
+                    ensure!(labels.iter().any(|label| label == "dog"), "dog disappeared");
+                }
+            }
+        }
         predictions.push(serde_json::json!({"id": id, "labels": labels}));
     }
     if std::env::var_os("UROCISSA_BEE_REGRESSION").is_some() {
@@ -382,6 +440,12 @@ fn materialize_public_precision_sample() -> Result<()> {
         ensure!(
             bee_regression_failures == 0,
             "bee fires on unrelated public photos"
+        );
+    }
+    if std::env::var_os("UROCISSA_HELD_LABEL_REGRESSION").is_some() {
+        ensure!(
+            held_regression_cases > 0,
+            "missing public held-label regression cases"
         );
     }
     std::fs::write(

@@ -32,13 +32,47 @@ export function summary(photos: ReviewPhoto[], after = false) {
     pass: photos.length === 100 && seen === 100 && lowerBound !== null && lowerBound >= 0.85 }
 }
 
-export function photoIds(text: string): string[] {
-  return text.split(/[\s,]+/).filter(Boolean).map(value => {
-    if (/^[0-9a-f]{64}$/.test(value)) return value
+export function photoIds(text: string, origin: string) {
+  const ids: string[] = []
+  let unrecognized = 0
+  for (const value of text.split(/[\s,]+/).filter(Boolean)) {
+    if (/^[0-9a-f]{64}$/.test(value)) {
+      ids.push(value)
+      continue
+    }
+    let id: string | undefined
     try {
       const url = new URL(value)
-      if (url.origin !== 'https://photos.sslc.rocks') return ''
-      return /(?:^|\/)([0-9a-f]{64})(?:\/|$)/.exec(url.pathname)?.[1] ?? ''
-    } catch { return '' }
-  }).filter(Boolean)
+      // Nested album views end in the selected photo, not the album ID.
+      if (url.origin === origin && !url.username && !url.password) {
+        id = /\/view\/([0-9a-f]{64})\/?$/.exec(url.pathname)?.[1]
+      }
+    } catch { /* unrecognized entry */ }
+    if (id !== undefined) ids.push(id)
+    else unrecognized++
+  }
+  return { ids, unrecognized }
+}
+
+export function gardenSelection(teachingText: string, heldOutText: string, origin: string):
+  { teaching: string[], heldOut: string[] } | { error: string } {
+  const teaching = photoIds(teachingText, origin)
+  const heldOut = photoIds(heldOutText, origin)
+  for (const [group, selection] of [['Teaching', teaching], ['Held-out', heldOut]] as const) {
+    const distinct = new Set(selection.ids).size
+    if (selection.unrecognized) {
+      return { error: `${group}: ${selection.unrecognized} unrecognized entries, ${distinct} distinct photos recognized. Paste photo viewer links from this gallery or photo IDs.` }
+    }
+    if (distinct !== selection.ids.length) {
+      return { error: `${group}: remove duplicate selections (${distinct} distinct photos recognized).` }
+    }
+    if (distinct < 5 || distinct > 10) {
+      return { error: `${group}: ${distinct} distinct photos recognized. Choose 5–10 distinct photos.` }
+    }
+  }
+  const teachingIds = new Set(teaching.ids)
+  if (heldOut.ids.some(id => teachingIds.has(id))) {
+    return { error: 'A photo appears in both splits. Choose separate teaching and held-out photos.' }
+  }
+  return { teaching: teaching.ids, heldOut: heldOut.ids }
 }

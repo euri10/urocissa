@@ -28,6 +28,38 @@ fn failure(error: anyhow::Error) -> AppError {
     )
 }
 
+// Only these explicitly checked conditions may leave the generic private
+// review error boundary. Never forward a database error or submitted value.
+#[derive(Debug)]
+enum StartIssue {
+    NotReady,
+    HeldOutFeedback,
+}
+
+impl std::fmt::Display for StartIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotReady => "Review inputs are not ready",
+            Self::HeldOutFeedback => "Held-out target already taught",
+        })
+    }
+}
+
+impl std::error::Error for StartIssue {}
+
+fn start_failure(error: anyhow::Error) -> AppError {
+    match error.downcast::<StartIssue>() {
+        Ok(issue) => AppError::new(
+            match issue {
+                StartIssue::NotReady => ErrorKind::Unavailable,
+                StartIssue::HeldOutFeedback => ErrorKind::Conflict,
+            },
+            issue.to_string(),
+        ),
+        Err(error) => failure(error),
+    }
+}
+
 fn photo(hash: &str, role: &str) -> Result<ReviewPhoto> {
     let (version, timestamp) = {
         let state = TREE
@@ -78,22 +110,19 @@ fn photo(hash: &str, role: &str) -> Result<ReviewPhoto> {
 
 fn review_identity() -> Result<(String, String)> {
     if suggestions::promotion_enabled() {
-        let status = suggestions::service()
-            .ok_or_else(|| anyhow::anyhow!("Suggestions unavailable"))?
-            .status();
+        let status = suggestions::service().ok_or(StartIssue::NotReady)?.status();
         ensure!(
             status.initialized && status.pending_photos == 0,
-            "Wait for Suggested backfill"
+            StartIssue::NotReady
         );
         Ok((
             suggestions::VERSION.into(),
             suggestions::promotion::POLICY.into(),
         ))
     } else {
-        let service =
-            embedding::service().ok_or_else(|| anyhow::anyhow!("Indexing unavailable"))?;
+        let service = embedding::service().ok_or(StartIssue::NotReady)?;
         let status = service.status();
-        ensure!(status.pending_photos == 0, "Wait for backfill");
+        ensure!(status.pending_photos == 0, StartIssue::NotReady);
         Ok((
             status.model_id.unwrap_or_default(),
             BuiltinCatalog::embedded()?.version,
@@ -122,13 +151,10 @@ fn create(request: &Start) -> Result<ReviewRound> {
         ["random", "garden"].contains(&request.kind.as_str()),
         "Unknown review kind"
     );
-    let service = embedding::service().ok_or_else(|| anyhow::anyhow!("Indexing unavailable"))?;
-    let tags = service
-        .auto_tags
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("Tags unavailable"))?;
+    let service = embedding::service().ok_or(StartIssue::NotReady)?;
+    let tags = service.auto_tags.get().ok_or(StartIssue::NotReady)?;
     let calculation = tags.recalculation_status();
-    ensure!(calculation.up_to_date, "Wait for learning");
+    ensure!(calculation.up_to_date, StartIssue::NotReady);
     let (model, vocabulary) = review_identity()?;
     let revision = VERSION_COUNT_TIMESTAMP.load(Ordering::Relaxed);
     let mut ids = TREE
@@ -184,7 +210,7 @@ fn create(request: &Start) -> Result<ReviewRound> {
                     .iter()
                     .any(|tag| tag_feedback::concept_id(tag) == concept)
                     && !tag_feedback::rejections_for(id)?.contains(&concept),
-                "Held-out target already taught"
+                StartIssue::HeldOutFeedback
             );
         }
         request
@@ -233,7 +259,7 @@ pub async fn start(
 ) -> AppResult<Json<ReviewRound>> {
     tokio::task::spawn_blocking(move || {
         let request = request.into_inner();
-        let round = create(&request).map_err(failure)?;
+        let round = create(&request).map_err(start_failure)?;
         TREE.store
             .update_acceptance(&request.kind, |previous| {
                 Ok(if request.new_round {

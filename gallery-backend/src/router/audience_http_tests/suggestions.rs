@@ -533,4 +533,104 @@ async fn promotion_checks(client: &Client, store: &SuggestionStore) {
     );
     assert_eq!(source_count(client, "backpack", TagSource::Auto).await, 2);
     assert_eq!(source_count(client, "cat", TagSource::Auto).await, 0);
+    held_label_checks(client, store, &ids).await;
+}
+
+async fn held_label_checks(client: &Client, store: &SuggestionStore, ids: &[String]) {
+    // These are synthetic votes for the frozen public worker labels, not
+    // judgments about the public photos or actual owner review history.
+    for hash in &ids[..10] {
+        let mut row = store.get(hash).unwrap().unwrap();
+        row.labels.extend(["bird".into(), "insect".into()]);
+        store.put(hash, &row).unwrap();
+        for label in ["bird", "insect", "dog"] {
+            assert_eq!(
+                decision(client, hash, label, "confirm", 7, true).await,
+                Status::Ok
+            );
+        }
+    }
+    for label in ["bird", "insect"] {
+        let evidence = gate(client, label).await;
+        assert_eq!(evidence["accepted"], 10);
+        assert_eq!(evidence["regressionHold"], true);
+        assert_eq!(evidence["promoted"], false);
+    }
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/suggestion-promotion-regressions.json"
+    )))
+    .unwrap();
+    // Wrong Insect on spider, dog portrait, and the real pigeon+dog pair.
+    let cases = [
+        ("a78853ab893df8ce", &ids[10]),
+        ("c586b86047062000", &ids[11]),
+        ("46a739a7d6d7c7e1", &ids[13]),
+    ];
+    for (public_id, photo) in cases {
+        let labels = &fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["id"] == public_id)
+            .unwrap()["labels"];
+        store
+            .put(
+                photo,
+                &SuggestedTags {
+                    version: VERSION.into(),
+                    thumbnail_version: 7,
+                    labels: serde_json::from_value(labels.clone()).unwrap(),
+                },
+            )
+            .unwrap();
+    }
+    let tags = crate::operations::embedding::service()
+        .unwrap()
+        .auto_tags
+        .get()
+        .unwrap();
+    // Recalculate explicitly, including the test-only direct result writes.
+    assert!(tags.recalculate().unwrap());
+    for (_, photo) in cases {
+        let status = auto(client, photo).await;
+        let materialized = tags.test_store().auto_tags(photo).unwrap().unwrap();
+        assert_eq!(
+            materialized.vocabulary_version,
+            suggestions::promotion::POLICY
+        );
+        assert!(
+            materialized
+                .tags
+                .iter()
+                .all(|tag| !["insect", "bird"].contains(&tag.concept.as_str()))
+        );
+        assert_eq!(
+            status["autoTags"],
+            serde_json::to_value(&materialized.tags).unwrap()
+        );
+    }
+    for photo in [&ids[11], &ids[13]] {
+        assert!(
+            auto(client, photo).await["autoTags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tag| tag["concept"] == "dog")
+        );
+    }
+    for label in ["bird", "insect"] {
+        assert_eq!(source_count(client, label, TagSource::Auto).await, 0);
+        assert_eq!(source_count(client, label, TagSource::User).await, 10);
+        assert!(source_count(client, label, TagSource::Suggested).await >= 1);
+    }
+    assert_eq!(
+        decision(client, &ids[10], "insect", "reject", 7, true).await,
+        Status::Ok
+    );
+    assert_eq!(
+        source_count(client, "insect", TagSource::Suggested).await,
+        0
+    );
+    assert_eq!(source_count(client, "insect", TagSource::Auto).await, 0);
 }

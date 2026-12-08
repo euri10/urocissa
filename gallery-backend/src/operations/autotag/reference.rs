@@ -74,7 +74,8 @@ impl ReferenceDefaults {
         // ponytail: quarantine public heads with observed unrelated-photo false
         // positives until representative negatives support their requalification.
         // Owner-fitted classifiers remain independent of these fallback heads.
-        catalog.version = format!("{}-quarantine-3", self.vocabulary_version);
+        // Invalidate legacy materializations that can still contain Bird.
+        catalog.version = format!("{}-quarantine-4", self.vocabulary_version);
         catalog.references.clear();
         Ok(())
     }
@@ -94,13 +95,11 @@ impl<C> ReferenceFallback<C> {
 impl<C: ConceptClassifier> ConceptClassifier for ReferenceFallback<C> {
     fn mode(&self, concept: &Concept) -> ConceptMode {
         match self.base.mode(concept) {
-            // ponytail: only labels with representative precision evidence stay
-            // zero-shot; owner-fitted classifiers retain their existing paths.
+            // Insect and Bird have fixed public regression vetoes. Do not
+            // revive either through the legacy no-feedback fallback. Owner-
+            // fitted classifiers retain their existing paths.
             ConceptMode::ZeroShot
-                if !matches!(
-                    concept.id.as_str(),
-                    "animal" | "bird" | "cat" | "dog" | "food"
-                ) =>
+                if !matches!(concept.id.as_str(), "animal" | "cat" | "dog" | "food") =>
             {
                 ConceptMode::Inactive
             }
@@ -309,7 +308,7 @@ mod tests {
                 threshold: 0.5,
                 vector: vec![1.0],
             };
-            let supported = ["animal", "bird", "cat", "dog", "food"].contains(&concept.id.as_str());
+            let supported = ["animal", "cat", "dog", "food"].contains(&concept.id.as_str());
             for (base, expected) in [
                 (ConceptMode::Inactive, ConceptMode::Inactive),
                 (
