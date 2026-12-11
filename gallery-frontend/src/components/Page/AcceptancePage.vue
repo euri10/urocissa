@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import PageTemplate from './PageLayout/PageTemplate.vue'
+import GardenReviewSelection from './Acceptance/GardenReviewSelection.vue'
 import { useConfigStore } from '@/store/configStore'
 import { getThumbnailSrc } from '@/script/utils/thumbnail'
 import { gardenSelection, summary, type Judgment, type ReviewRound } from './Acceptance/review'
@@ -16,6 +17,8 @@ const index = ref(0)
 const after = ref(false)
 const busy = ref(false)
 const error = ref('')
+const newRoundOpen = ref(false)
+const newRoundError = ref('')
 const image = ref('')
 const imageReady = ref(false)
 const imageFailed = ref(false)
@@ -45,6 +48,7 @@ async function load() {
   const active = ++generation
   controller?.abort()
   controller = new AbortController()
+  newRoundOpen.value = false
   round.value = null
   busy.value = true
   error.value = ''
@@ -65,43 +69,52 @@ async function load() {
   } finally { if (active === generation) busy.value = false }
 }
 
-async function start() {
-  if (busy.value || !config.canWrite) return
-  error.value = ''
+async function start(newRound = false) {
+  if (busy.value || !config.canWrite || (newRound && (!newRoundOpen.value || round.value?.kind !== kind.value))) return
+  const validationError = newRound ? newRoundError : error
+  validationError.value = ''
   let selection = { teaching: [] as string[], heldOut: [] as string[] }
   const garden = kind.value === 'garden'
   if (garden) {
     const parsed = gardenSelection(teaching.value, heldOut.value, location.origin)
     if ('error' in parsed) {
-      error.value = parsed.error
+      validationError.value = parsed.error
       return
     }
     if (!plant.value.trim() || new TextEncoder().encode(plant.value.trim()).length > 100) {
-      error.value = 'Enter a short plant name you can identify yourself.'
+      validationError.value = 'Enter a short plant name you can identify yourself.'
       return
     }
     if (!separated.value) {
-      error.value = 'Confirm the teaching and held-out separation first.'
+      validationError.value = 'Confirm the teaching and held-out separation first.'
       return
     }
     selection = { teaching: parsed.teaching, heldOut: parsed.heldOut }
   }
+  const active = generation
+  error.value = ''
   busy.value = true
   try {
     const { data } = await axios.post<ReviewRound>('/post/acceptance-review', {
       kind: kind.value, ...selection, plant: garden ? plant.value.trim() : '',
-      separationConfirmed: garden && separated.value
+      separationConfirmed: garden && separated.value,
+      ...(newRound ? { newRound: true } : {})
     }, {
       timeout: 30000,
       // Render safe inline errors here; the global error handler logs Axios
       // errors including the submitted (private) photo IDs.
       headers: { 'x-silent-route-resource-error': 'true' }
     })
+    if (active !== generation) return
     round.value = data
     index.value = Math.max(0, data.photos.findIndex(photo => !photo.seenBefore))
     feedback.value = data.feedback
+    after.value = false
+    paused.value = false
+    reviewedThisSitting.value = 0
     started.value = Date.now()
   } catch (failure) {
+    if (active !== generation) return
     const response = axios.isAxiosError<{ kind?: string, message?: string } | null | undefined>(failure) ? failure.response : undefined
     if (response?.status === 503 && response.data?.kind === 'Unavailable' && response.data.message === 'Review inputs are not ready') {
       error.value = 'Review is not ready. Check indexing and learning (including Suggested tags), then retry when complete.'
@@ -114,7 +127,12 @@ async function start() {
         ? 'Could not confirm the garden start. Use Resume saved review first; if no round exists, check that the selected photos are available and held-out photos have no feedback for the named plant.'
         : 'Could not confirm the start. Use Resume saved review before retrying.'
     }
-  } finally { busy.value = false }
+  } finally {
+    if (active === generation) {
+      newRoundOpen.value = false
+      busy.value = false
+    }
+  }
 }
 
 async function save(uncertain = false) {
@@ -176,10 +194,18 @@ watch([current, after], async () => {
   const active = generation
   try {
     const { data } = await axios.get<{ data: { token: string } }>(`/get/resource/${photo.hash}`, { timeout: 10000, signal: controller?.signal })
-    if (active === generation && current.value.hash === photo.hash) {
+    if (active === generation && current.value === photo) {
       image.value = `${getThumbnailSrc(photo.hash, photo.version)}?token=${encodeURIComponent(data.data.token)}`
     }
-  } catch { if (active === generation) imageFailed.value = true }
+  } catch { if (active === generation && current.value === photo) imageFailed.value = true }
+})
+watch(newRoundOpen, opened => {
+  if (!opened) return
+  newRoundError.value = ''
+  if (kind.value === 'garden') {
+    plant.value = teaching.value = heldOut.value = ''
+    separated.value = false
+  }
 })
 watch(kind, load, { immediate: true })
 onBeforeUnmount(() => { generation++; controller?.abort() })
@@ -198,6 +224,33 @@ onBeforeUnmount(() => { generation++; controller?.abort() })
             <v-btn :variant="kind === 'random' ? 'tonal' : 'text'" :disabled="busy" @click="router.push('/acceptance')">100 random photos</v-btn>
             <v-btn :variant="kind === 'garden' ? 'tonal' : 'text'" :disabled="busy" @click="router.push('/acceptance?kind=garden')">Garden held-out review</v-btn>
             <v-btn variant="text" :disabled="busy" @click="load">Resume saved review</v-btn>
+            <v-dialog v-if="round && config.canWrite" v-model="newRoundOpen" max-width="600" scrollable :persistent="busy" aria-labelledby="acceptance-new-round-title">
+              <template #activator="{ props }">
+                <v-btn v-bind="props" variant="outlined" color="error" :disabled="busy">Start new round</v-btn>
+              </template>
+              <v-card>
+                <v-card-item>
+                  <template #title><v-card-title id="acceptance-new-round-title" class="pa-0 text-wrap">Start new {{ kind }} round?</v-card-title></template>
+                </v-card-item>
+                <v-progress-linear v-if="busy" indeterminate aria-label="Starting new round" />
+                <v-card-text>
+                  <v-alert type="warning" color="on-surface" border="start" border-color="warning" variant="tonal" class="mb-4">
+                    The saved {{ kind }} round, including its review decisions, progress and UX feedback, will be replaced when the new round is created.
+                    The other kind of round, User tags, tag confirmations and rejections, and learning will not change.
+                  </v-alert>
+                  <GardenReviewSelection
+                    v-if="kind === 'garden'" v-model:plant="plant" v-model:teaching="teaching"
+                    v-model:held-out="heldOut" v-model:separated="separated" :disabled="busy"
+                  />
+                </v-card-text>
+                <v-alert v-if="newRoundError" type="error" color="on-surface" border="start" border-color="error" variant="tonal" class="mx-6 mb-2" :text="newRoundError" />
+                <v-card-actions class="flex-wrap">
+                  <v-btn :disabled="busy" @click="newRoundOpen = false">Cancel</v-btn>
+                  <v-spacer />
+                  <v-btn color="error" :disabled="busy || !config.canWrite || (kind === 'garden' && !separated)" :loading="busy" @click="start(true)">Replace saved {{ kind }} round</v-btn>
+                </v-card-actions>
+              </v-card>
+            </v-dialog>
           </v-sheet>
           <v-progress-linear v-if="busy" indeterminate aria-label="Saving or loading review" class="mb-3" />
           <v-alert v-if="error" type="error" variant="tonal" class="mb-3" :text="error" />
@@ -206,18 +259,11 @@ onBeforeUnmount(() => { generation++; controller?.abort() })
               Freeze 100 randomly selected non-trashed photos and their current displayed Auto tags. Review 10 at a time; resume later without reshuffling.
               Yes means the label is correct, No means incorrect, and Uncertain preserves doubt. These judgments never confirm or reject a tag.
             </v-alert>
-            <template v-else>
-              <v-alert type="info" variant="tonal" class="mb-4">
-                Choose 5 teaching and 5 held-out garden photos (up to 10 each). Use different dates, seasons and viewpoints when available; keep duplicate bursts in one split.
-                Identify a real plant you know. Do not teach or correct held-out photos. This small sample measures this garden only.
-                Copy photo links from the existing gallery; only their photo IDs are retained here.
-              </v-alert>
-              <v-text-field v-model="plant" label="Plant you can identify yourself (for example rhubarb)" maxlength="100" />
-              <v-text-field v-model="teaching" label="5–10 teaching photo links, separated by spaces" />
-              <v-text-field v-model="heldOut" label="5–10 held-out photo links, separated by spaces" />
-              <v-checkbox v-model="separated" label="I checked plant identity, date/season separation and duplicate bursts; the held-out target has never been taught." />
-            </template>
-            <v-btn color="primary" :disabled="!config.canWrite || (kind === 'garden' && !separated)" @click="start">Freeze {{ kind === 'random' ? 'random sample' : 'garden baseline' }}</v-btn>
+            <GardenReviewSelection
+              v-else v-model:plant="plant" v-model:teaching="teaching"
+              v-model:held-out="heldOut" v-model:separated="separated"
+            />
+            <v-btn color="primary" :disabled="!config.canWrite || (kind === 'garden' && !separated)" @click="start()">Freeze {{ kind === 'random' ? 'random sample' : 'garden baseline' }}</v-btn>
           </template>
           <template v-if="round">
             <v-alert type="info" variant="tonal" class="mb-3">
